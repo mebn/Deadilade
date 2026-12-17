@@ -1,3 +1,4 @@
+import { equipment } from "./equipment";
 import { AIMED, GUNS, ITEMS, ITEM_IDS, MELEE, RECIPES, SKILLS, bagWeight, CAPACITY, lootName, type ItemId, type RecipeId, type SkillId } from '../sim/items';
 import { BUILDS, BUILD_IDS, ROLES, canCraft, has, priceOf } from '../sim/camp';
 import { isTree } from '../sim/solid';
@@ -77,11 +78,11 @@ export class Hud {
       this.set('panel', `<h2>${s.name}</h2><p class="sub">${s.job}, ${s.tags.join(', ')}</p>${tabs}${this.tab === 'person' ? person : this.tab === 'make' ? make : `<dl><dt>Trusts you</dt><dd>${word(s.trust, 'Barely', 'Somewhat', s.trust > 78 ? 'Completely' : 'Yes')}</dd><dt>Nerves</dt><dd>${s.panic ? 'Gone' : s.fear > 45 ? 'Shaking' : s.fear > 18 ? 'Uneasy' : 'Calm'}</dd>${friend ? `<dt>Closest to</dt><dd>${friend.name}</dd>` : ''}<dt>Knows bites infect</dt><dd>${s.knowsBites ? 'Yes' : 'No'}</dd></dl>
         <h3>On their mind</h3><ul class="mind">${s.thoughts.map((t, i) => `<li class="${i ? '' : 'first'}"><span>${t.label}</span><i><u style="width:${Math.round(Math.min(1, t.score / top) * 25) * 4}%"></u></i></li>`).join('')}</ul>`}
         <h3>Carrying <small>${bagWeight(s.bag).toFixed(0)} of ${CAPACITY}</small></h3><div class="gear"><span>${MELEE[s.melee].name}</span><span>${s.gun ? `${GUNS[s.gun].name}, ${s.bag.ammo} rounds` : 'No gun'}</span></div>
-        <div class="bag">${ITEM_IDS.filter((i) => s.bag[i] > 0).map((i) => `<button data-a="use" data-id="${s.id}" data-v="${i}" title="${ITEMS[i].name}. ${ITEMS[i].hint}. ${AIMED.includes(i) ? 'Click, then click the ground' : 'Click to use'}, right-click to give">${ITEMS[i].icon}<b>${s.bag[i]}</b></button>`).join('') || '<span class="none">Empty bag</span>'}</div><p class="tip">${near ? 'Click to use, right-click to give to whoever is closest.' : 'Click an item to use it.'}</p>`);
+        <div class="bag">${ITEM_IDS.filter((i) => s.bag[i] > 0).map((i) => `<button data-a="use" data-id="${s.id}" data-v="${i}" title="${ITEMS[i].name}. ${ITEMS[i].hint}. ${AIMED.includes(i) ? 'Click, then click the ground' : 'Click to use'}, right-click to give">${equipment(i)}<b>${s.bag[i]}</b></button>`).join('') || '<span class="none">Empty bag</span>'}</div><p class="tip">${near ? 'Click to use, right-click to give to whoever is closest.' : 'Click an item to use it.'}</p>`);
       this.el.panel.hidden = false;
     } else this.el.panel.hidden = true;
     const card = ui.target && describe(w, ui.target, sel); this.el.ctx.hidden = !card; this.el.ctx.classList.toggle('wide', sel.length !== 1);
-    if (card) this.set('ctx', `<h2>${esc(card.title)}</h2>${card.lines.map((l) => `<p class="sub">${esc(l)}</p>`).join('')}${(card.bars ?? []).map(([n, v, c]) => `<div class="meter"><span>${n}</span><i class="${c}"><u style="width:${v}%"></u></i></div>`).join('')}<div class="acts">${card.buttons.map(([a, n, on = true, why]) => `<button data-a="ctx" data-v="${a}" ${on ? '' : 'disabled'} title="${esc(why ?? '')}">${n}</button>`).join('')}</div>${card.items ? `<h3>Supplies</h3><div class="bag">${card.items.map((k) => `<button data-a="take" data-v="${k.id}" title="${ITEMS[k.id].name}. Click to take one">${ITEMS[k.id].icon}<b>${k.n}</b></button>`).join('') || '<span class="none">Nothing yet</span>'}</div>` : ''}${sel.length ? '' : '<p class="tip">Select someone to do something here.</p>'}`);
+    if (card) this.set('ctx', `<h2>${esc(card.title)}</h2>${card.lines.map((l) => `<p class="sub">${esc(l)}</p>`).join('')}${(card.bars ?? []).map(([n, v, c]) => `<div class="meter"><span>${n}</span><i class="${c}"><u style="width:${v}%"></u></i></div>`).join('')}<div class="acts">${card.buttons.map(([a, n, on = true, why]) => `<button data-a="ctx" data-v="${a}" ${on ? '' : 'disabled'} title="${esc(why ?? '')}">${n}</button>`).join('')}</div>${card.items ? `<h3>Supplies</h3><div class="bag">${card.items.map((k) => `<button data-a="take" data-v="${k.id}" title="${ITEMS[k.id].name}. Click to take one">${equipment(k.id)}<b>${k.n}</b></button>`).join('') || '<span class="none">Nothing yet</span>'}</div>` : ''}${sel.length ? '' : '<p class="tip">Select someone to do something here.</p>'}`);
     for (const s of w.dead) if (s.faction === 'squad' && !this.buried.has(s.id)) { this.buried.add(s.id); bury(w, s, this.face(s)); }
     if (this.over && this.daily && w.generation === 1 && !this.best) this.best = finishDaily(this.daily, w.day, w.kills);
     this.set('alert', this.reply ? `<div>${esc(this.reply.text)}</div>` : this.toast ? `<div class="big">${esc(this.toast.text)}<button data-a="focus" data-id="${this.toast.unit}">Show me</button></div>` : '');
@@ -116,14 +117,24 @@ export class Hud {
     else if (!can && this.started && !w.over) t = 'Select someone to give orders'; this.set('hint', t ? `<span>${esc(t)}</span>` : '');
   }
   private minimap() {
-    const g = this.map, w = this.w; g.drawImage(this.small, 0, 0); for (const b of w.map.buildings) { g.save(); g.translate(b.x, b.y); g.rotate(b.rot); g.fillStyle = b.containers.some((i) => !w.map.containers[i].searched) ? '#4a3d38' : '#8b8580'; g.fillRect(-b.w / 2, -b.h / 2, b.w, b.h); g.restore(); }
+    const g = this.map, w = this.w; g.drawImage(this.small, 0, 0);
+    g.fillStyle='#0f211eda'; g.fillRect(0,0,W,H);
+    g.fillStyle='#9dc6af24';
+    for(let i=0;i<W;i+=16) g.fillRect(i,0,1,H);
+    for(let j=0;j<H;j+=16) g.fillRect(0,j,W,1);
+    for (const b of w.map.buildings) { g.save(); g.translate(b.x, b.y); g.rotate(b.rot); g.fillStyle = b.containers.some((i) => !w.map.containers[i].searched) ? '#958969' : '#505b50'; g.fillRect(-b.w / 2, -b.h / 2, b.w, b.h); g.restore(); }
     const dot = (x: number, y: number, c: string, r = 2) => { g.fillStyle = '#1b1f26'; g.fillRect(x - r - 0.5, y - r - 0.5, r * 2 + 1, r * 2 + 1); g.fillStyle = c; g.fillRect(x - r, y - r, r * 2, r * 2); }; for (const z of w.zombies) if (!z.dead && w.visible.has(z.id)) dot(z.x, z.y, '#d2452f', 1.2); for (const s of w.survivors) if (!s.dead && w.visible.has(s.id)) dot(s.x, s.y, s.faction === 'squad' ? '#ffd27a' : s.faction === 'hostile' ? '#ff3b2a' : '#57b0c4');
     for (const v of w.vehicles) if (!v.camp) dot(v.x, v.y, status(v) === 'working' ? '#f4efe2' : '#8b8580', 1.3); if (w.home !== null) { const h = w.map.buildings[w.home]; g.strokeStyle = '#ffd27a'; g.lineWidth = 2; g.strokeRect(h.x - 5, h.y - 5, 10, 10); } for (const k of w.markers) { g.strokeStyle = '#ffe08a'; g.lineWidth = 2; g.beginPath(); g.arc(k.x, k.y, 5, 0, 6.3); g.stroke(); } for (const h of w.herds) if (w.squad.some((s) => dist(s, h) < 70)) { g.fillStyle = '#d2452f66'; g.beginPath(); g.arc(h.x, h.y, 9, 0, 6.3); g.fill(); }
-    const a = this.r.toWorld(0, 0), b = this.r.toWorld(innerWidth, innerHeight); g.strokeStyle = '#1b1f26'; g.lineWidth = 1; g.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
+    const a = this.r.toWorld(0, 0), b = this.r.toWorld(innerWidth, innerHeight); g.strokeStyle = '#ffdb91'; g.lineWidth = 1; g.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
   }
   frame(alpha: number) {
-    const w = this.w, live = new Set<number>();
-    for (const s of w.survivors) { const text = s.say?.text ?? (s.asleep ? 'z z z' : ''); if (!text || s.dead || (s.vehicle !== null && !s.say) || !w.visible.has(s.id)) continue; live.add(s.id); let d = this.said.get(s.id); if (!d) { d = document.createElement('div'); this.bubbles.append(d); this.said.set(s.id, d); } if (d.textContent !== text) d.textContent = text; d.className = s.faction === 'hostile' ? 'bad' : s.asleep ? 'zz' : ''; const p = this.r.toScreen(s.px + (s.x - s.px) * alpha, s.py + (s.y - s.py) * alpha, s.asleep || s.downed ? 0.8 : 2.15); d.style.transform = `translate(${Math.round(p.x)}px,${Math.round(p.y)}px) translate(-50%,-100%)`; }
+    const w = this.w, live = new Set<number>(), spoken: {x:number,y:number,text:string}[] = [];
+    for (const s of w.survivors) { const text = s.say?.text ?? (s.asleep ? 'z z z' : ''); if (!text || s.dead || (s.vehicle !== null && !s.say) || !w.visible.has(s.id)) continue;
+      const p = this.r.toScreen(s.px + (s.x - s.px) * alpha, s.py + (s.y - s.py) * alpha, s.asleep || s.downed ? 0.8 : 2.15);
+      if (spoken.some(other=>other.text===text && Math.abs(other.x-p.x)<230 && Math.abs(other.y-p.y)<75)) continue;
+      while(spoken.some(other=>Math.abs(other.x-p.x)<230 && Math.abs(other.y-p.y)<40)) p.y-=42;
+      spoken.push({...p,text});
+      live.add(s.id); let d = this.said.get(s.id); if (!d) { d = document.createElement('div'); this.bubbles.append(d); this.said.set(s.id, d); } if (d.textContent !== text) d.textContent = text; d.className = s.faction === 'hostile' ? 'bad' : s.asleep ? 'zz' : ''; d.style.transform = `translate(${Math.round(p.x)}px,${Math.round(p.y)}px) translate(-50%,-100%)`; }
     for (const [id, d] of this.said) if (!live.has(id)) { d.remove(); this.said.delete(id); }
   }
 }

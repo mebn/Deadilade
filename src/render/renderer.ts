@@ -9,7 +9,7 @@ import { doorMax, isTree } from '../sim/solid';
 import type { Animal, BuildId, Vehicle } from '../sim/types';
 import type { ItemId } from '../sim/items';
 import { ANIM_H, ANIM_W, VDIRS, animalSheet, rubblePic, structPic, stumpPic, vehiclePic } from './art';
-import { Atlas, CELLH, CELLW, DIRS, K, POSE, PPM, SUN, ZK, canvas, furnPic, housePic, paintGround, propPic, shade, sheet, softDot, survivorLook, sx, sy, zombieLook, type Look, type Pic } from './art';
+import { Atlas, CELLH, CELLW, DIRS, FOOT, K, POSE, PPM, SUN, ZK, canvas, furnPic, housePic, paintGround, propPic, shade, sheet, softDot, survivorLook, sx, sy, zombieLook, type Look, type Pic } from './art';
 
 interface HouseView { b: Building; outside: Sprite; inside: Container[]; open: number }
 interface View { body: Sprite; shadow: Sprite; key: string; frames: Texture[]; alpha: number; step: number }
@@ -22,7 +22,7 @@ export type Pick_ = { kind: 'vehicle'; v: Vehicle } | { kind: 'animal'; a: Anima
 const put2 = (p: Pic, x: number, y: number) => { const s = new Sprite(p.tex); s.pivot.set(p.ax, p.ay); s.position.set(sx(x), sy(y)); s.zIndex = y; return s; };
 
 export class Renderer {
-  cam = { x: 0, y: 0, zoom: 1.5 }; ground!: HTMLCanvasElement;
+  cam = { x: 0, y: 0, zoom: 1.3 }; ground!: HTMLCanvasElement;
   private world = new Container(); private floor = new Container(); private shadows = new Container(); private things = new Container({ sortableChildren: true }); private air = new Container(); private marks = new Graphics(); private over = new Graphics(); private rays = new Graphics();
   private motes: { s: Sprite; v: number; z: number }[] = []; private moteBox = new Container();
   private propS: Sprite[] = []; private pieceS: { s: Graphics; solid: number }[] = []; private extra: Container[] = []; private built = -1; private structS = new Map<number, Sprite>(); private carS = new Map<number, Sprite>(); private beasts = new Map<number, { s: Sprite; f: Texture[] }>(); private falling: { s: Sprite; t: number; dir: number }[] = []; private weatherG = new Graphics(); private fog = new Graphics(); private ghost = new Graphics(); private damagedAt = 0;
@@ -32,12 +32,25 @@ export class Renderer {
   private night!: Sprite; private nightC!: HTMLCanvasElement; private nightG!: CanvasRenderingContext2D; private nightSrc!: CanvasSource; private clock = 0; private dropped = new Map<number, Sprite>(); private smokeT = 0;
 
   constructor(private app: Application, private w: World) {
+    const buildings = new Atlas(2);
     const m = w.map; this.ground = paintGround(m);
-    this.floor.addChild(new Sprite(new Texture({ source: new CanvasSource({ resource: this.ground, scaleMode: 'nearest' }) })));
+    this.floor.addChild(new Sprite(new Texture({ source: new CanvasSource({ resource: this.ground, scaleMode: 'linear' }) })));
     const put = (p: Pic, x: number, y: number, z = y) => { const s = new Sprite(p.tex); s.pivot.set(p.ax, p.ay); s.position.set(sx(x), sy(y)); s.zIndex = z; return s; };
     for (const p of m.props) this.addProp(p);
+    const poles = m.props.filter(p=>p.type==='pole');
+    const cables = new Graphics();
+    for(let i=1;i<poles.length;i++){
+      const a=poles[i-1], b=poles[i];
+      if(dist(a,b)>19) continue;
+      for(const side of [-.6,.6]){
+        const x1=sx(a.x+side), x2=sx(b.x+side), y1=sy(a.y,5.75), y2=sy(b.y,5.75);
+        cables.moveTo(x1,y1).quadraticCurveTo((x1+x2)/2,(y1+y2)/2+22,x2,y2);
+      }
+    }
+    cables.stroke({width:.86,color:0x211c16,alpha:.76});
+    this.air.addChild(cables);
     for (const b of m.buildings) {
-      const outside = put(housePic(this.atlas, b), b.x, b.y), inside: Container[] = [];
+      const outside = put(housePic(buildings, b), b.x, b.y), inside: Container[] = [];
       for (const f of m.furniture) if (f.building === b.id) { const s = put(furnPic(this.atlas, f), f.x, f.y, f.type === 'bed' ? f.y - 1.2 : f.y); inside.push(s); }
       for (const q of b.pieces) {
         const g = new Graphics(), h = q.kind === 'window' ? 0.7 : 1.15, ny = Math.abs(q.x2 - q.x1) / 0.5, n = Math.hypot(q.x2 - q.x1, q.y2 - q.y1) || 1, ox = (-(q.y2 - q.y1) / n) * 0.13, oy = ((q.x2 - q.x1) / n) * 0.13, s = oy < 0 ? -1 : 1;
@@ -90,7 +103,10 @@ export class Renderer {
   }
   look(s: Survivor): Look { return { ...survivorLook(s.look, s.figure), zombie: false, hook: s.hook, type: 'walker', noL: s.lost.left, noR: s.lost.right, weapon: s.gun && s.bag.ammo > 0 ? (GUNS[s.gun].twoHanded ? 'long' : 'gun') : s.melee === 'fists' ? 'none' : s.melee === 'knife' ? 'blade' : s.melee === 'spear' ? 'spear' : 'bat' }; }
   private seen(p: Pt) { return this.w.squad.some((s) => dist(s, p) < this.w.sight + 6); }
-  portrait(s: Survivor): HTMLCanvasElement { const f = this.frames(this.look(s))[2]; const [c, g] = canvas(22, 22); g.drawImage((f.source as CanvasSource).resource as HTMLCanvasElement, 2 * CELLW + 9, s.child ? 9 : 1, 22, 22, 0, 0, 22, 22); return c; }
+  portrait(s: Survivor): HTMLCanvasElement { const f = this.frames(this.look(s))[2]; const [c,g] = canvas(44,44);
+    const x = (2.5*CELLW - 8)*2, y = (CELLH-FOOT-(s.child?23:31))*2;
+    g.drawImage((f.source as CanvasSource).resource as HTMLCanvasElement,x,y,32,32,0,0,44,44);
+    return c; }
   private puff(t: Texture, x: number, y: number, z: number, o: Partial<Puff> & { tint?: number; size?: number; add?: boolean }) { if (this.puffs.length > 700) return; const s = new Sprite(t); s.anchor.set(0.5); s.position.set(sx(x), sy(y, z)); s.tint = o.tint ?? 0xffffff; s.scale.set(o.size ?? 0.5); if (o.add) s.blendMode = 'add'; this.air.addChild(s); this.puffs.push({ s, vx: o.vx ?? 0, vy: o.vy ?? 0, t: 0, life: o.life ?? 1, grow: o.grow ?? 0, a: o.a ?? 0.8 }); }
   private stamp(list: Sprite[], at: number, max: number, t: Texture, x: number, y: number, rot: number, a: number) { let s = list[at % max]; if (!s) { s = new Sprite(t); s.anchor.set(0.5); list.push(s); this.floor.addChild(s); } s.texture = t; s.position.set(sx(x), sy(y)); s.rotation = rot; s.alpha = a; }
 
@@ -167,7 +183,7 @@ export class Renderer {
     for (const u of [...w.survivors, ...w.zombies]) {
       if (u.kind === 'survivor' && u.deadT > 900) continue; seen.add(u.id); let v = this.views.get(u.id);
       const look: Look = u.kind === 'zombie' ? (u.was ? { ...this.look(u.was), skin: '#93a582', zombie: true, weapon: 'none' } : zombieLook(u.look, u.figure, u.type)) : this.look(u), key = u.kind === 'zombie' ? `z${u.was ? 'w' + u.id : u.look + u.figure + u.type}` : `${u.look}${u.figure}${look.weapon}${look.noL}${look.noR}${look.hook}`;
-      if (!v) { const body = new Sprite(), shadow = new Sprite(); body.pivot.set(CELLW / 2, CELLH - 10); shadow.pivot.set(CELLW / 2, CELLH - 10); shadow.tint = 0x182628; this.things.addChild(body); this.shadows.addChild(shadow); v = { body, shadow, key: '', frames: [], alpha: u.faction === 'squad' ? 1 : 0, step: 0 }; this.views.set(u.id, v); }
+      if (!v) { const body = new Sprite(), shadow = new Sprite(); body.pivot.set(CELLW / 2, CELLH - FOOT); shadow.pivot.set(CELLW / 2, CELLH - FOOT); shadow.tint = 0x182628; this.things.addChild(body); this.shadows.addChild(shadow); v = { body, shadow, key: '', frames: [], alpha: u.faction === 'squad' ? 1 : 0, step: 0 }; this.views.set(u.id, v); }
       if (v.key !== key) { v.key = key; v.frames = this.frames(look); }
       const lying = u.dead || (u.kind === 'survivor' && (u.downed > 0 || u.asleep)) || (u.kind === 'zombie' && !!u.was && u.stagger > 0.9), a = u.kind === 'survivor' ? u.action : null;
       const pose = lying ? POSE.lie : u.swing > 0 || a?.kind === 'shoot' && u.moving === 0 ? POSE.act : a?.running && ['loot', 'bandage', 'revive', 'cutArm', 'cutFriend', 'eat', 'drink', 'drinkAt', 'mourn', 'sulk', 'craft', 'cook', 'sit', 'harvest', 'fish', 'saveDog', 'feedDog', 'console'].includes(a.kind) && u.moving === 0 ? POSE.crouch : u.moving > 0 ? POSE.walk + (Math.floor(u.stride / 0.42) % 4) : POSE.idle;
@@ -175,9 +191,9 @@ export class Renderer {
       const d = ((Math.round(((riding?.dir ?? u.dir) / (Math.PI * 2)) * DIRS) % DIRS) + DIRS) % DIRS, t = v.frames[pose * DIRS + d], x = u.px + (u.x - u.px) * alpha, y = u.py + (u.y - u.py) * alpha;
       v.body.texture = riding ? v.frames[POSE.crouch * DIRS + d] : t; v.body.position.set(sx(x), sy(y, riding ? 0.5 : u.kind === 'survivor' && u.action?.kind === 'watch' && w.structs.some((q) => q.kind === 'tower' && q.built && dist(q, u) < 1.4) ? 2.5 : 0)); v.shadow.texture = t; v.shadow.position.copyFrom(v.body.position);
       // The shadow is the figure itself, laid along the ground away from the sun.
-      if (lying) v.shadow.setFromMatrix(v.body.localTransform.clone().identity()); v.shadow.position.copyFrom(v.body.position); v.shadow.skew.set(-Math.atan2(SUN.x, 0.5), 0); v.shadow.scale.set(1, 0.95);
+      if (lying) v.shadow.setFromMatrix(v.body.localTransform.clone().identity()); v.shadow.position.copyFrom(v.body.position); v.shadow.skew.set(-Math.atan2(SUN.x, -SUN.y*K), 0); v.shadow.scale.set(1, Math.hypot(SUN.x,SUN.y*K)/ZK);
       const b = w.map.inside[idx(x, y)] ?? -1, hidden = b >= 0 && !this.houses[b].open && u.faction !== 'squad', inCar = !!riding && riding.seats > 2, show = inCar ? 0 : u.dead ? (hidden ? 0 : Math.min(v.alpha, Math.max(0, (100 - u.deadT) / 15))) : !hidden && w.visible.has(u.id) ? 1 : 0;
-      v.alpha += (show - v.alpha) * Math.min(1, dt * 7); v.body.alpha = v.alpha; v.shadow.alpha = b >= 0 || lying ? 0 : v.alpha * 0.4 * (1 - w.dark * 0.7); v.body.visible = v.shadow.visible = v.alpha > 0.02;
+      v.alpha += (show - v.alpha) * Math.min(1, dt * 7); v.body.alpha = v.alpha; v.shadow.alpha = b >= 0 || lying ? 0 : v.alpha * 0.61 * (1 - w.dark * 0.7); v.body.visible = v.shadow.visible = v.alpha > 0.02;
       v.body.tint = u.kind === 'survivor' && u.ill && u.ill.sev > 30 ? 0xd2e8c4 : u.dead ? 0xb9b4b8 : 0xffffff; v.body.zIndex = lying && b < 0 ? y - 0.5 : this.depth(x, y) + (riding || v.body.y < sy(y) - 20 ? 0.9 : 0);
       if (run && u.moving > 0 && b < 0 && Math.floor(u.stride / 0.55) !== v.step) { v.step = Math.floor(u.stride / 0.55); if (v.alpha > 0.4 || u.faction === 'zombie') { const s = v.step % 2 ? 0.13 : -0.13; this.stamp(this.prints, this.printAt++, 1600, this.tPrint, x - Math.sin(u.dir) * s, y + Math.cos(u.dir) * s, Math.atan2(Math.sin(u.dir) * K, Math.cos(u.dir)), 0.2); } }
     }
@@ -193,7 +209,7 @@ export class Renderer {
     this.rings = this.rings.filter((r) => { r.t += dt * 1.6; if (r.t < 1) ell(r, r.r * r.t, 0xffffff, (1 - r.t) * 0.28, 2); return r.t < 1; });
     for (const s of w.survivors) {
       if (s.dead || s.vehicle !== null || !w.visible.has(s.id)) continue; const sel = ui.selected.has(s.id);
-      ell(s, 0.48, s.faction === 'squad' ? (s.downed ? 0xd2452f : s.panic ? 0xf08a3c : 0xf4efe2) : s.faction === 'hostile' ? 0xd2452f : 0x57b0c4, sel ? 1 : 0.5, sel ? 2.6 : 1.4);
+      ell(s, 0.48, s.faction === 'squad' ? (s.downed ? 0xd2452f : s.panic ? 0xf08a3c : 0xf4efe2) : s.faction === 'hostile' ? 0xd2452f : 0x57b0c4, sel ? 1 : 0.5, sel ? 1.5 : 1.1);
       if (sel) { let a: Pt = s; for (const o of s.orders) { const p = w.place(o); if (!p) continue; const c = o.kind === 'attack' ? 0xd2452f : 0xe0a43b; g.moveTo(sx(a.x), sy(a.y)).lineTo(sx(p.x), sy(p.y)).stroke({ width: 1, color: c, alpha: 0.45 }); ell(p, 0.28, c, 0.9); a = p; } }
       if (s.action?.running && !s.asleep && s.faction === 'squad') g.ellipse(sx(s.x), sy(s.y), 0.7 * PPM, 0.7 * PPM * K).stroke({ width: 1, color: 0xe0a43b, alpha: 0.35 + 0.3 * Math.sin(this.clock * 8) });
     }

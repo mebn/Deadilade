@@ -34,3 +34,29 @@ button:disabled{opacity:.45;cursor:default}button:disabled:hover{background:#323
 #offer{position:absolute;right:14px;bottom:198px;width:330px;background:#242a34f5;border-radius:5px;padding:13px 15px;box-sizing:border-box;box-shadow:inset 3px 0 0 var(--amber),0 6px 22px #0006}#offer img{float:left;width:44px;height:44px;image-rendering:pixelated;background:#a9bd7c;border-radius:3px;margin:0 10px 4px 0}#offer h2{font-size:17px}#offer p{margin:4px 0 8px;font-size:13.5px}#offer .choices,#away .choices{clear:both;display:flex;flex-wrap:wrap;gap:6px}#offer .tip{margin:8px 0 0}
 #away{position:absolute;left:50%;top:66px;transform:translateX(-50%);width:min(440px,calc(100vw - 40px));background:#242a34f5;border-radius:5px;padding:16px 18px;box-sizing:border-box;box-shadow:0 10px 34px #0007}#away p{margin:6px 0 10px}.lines{max-height:38vh;overflow:auto;margin-bottom:12px}.sheet.log .lines{max-height:62vh}.lines p,#away .lines p{margin:0 0 4px!important;font-size:13px;line-height:1.35}.lines time{color:var(--dim);margin-right:8px;font-variant-numeric:tabular-nums}.lines .good{color:#c3d890}.lines .bad{color:#f2bd6d}.lines .grim{color:#f29a85}
 .starts{display:grid;grid-template-columns:auto 1fr;gap:8px 14px;align-items:center;margin-bottom:12px}.starts span{color:var(--dim);font-size:13px}.starts button{font-size:15px}.jobs{display:flex;flex-wrap:wrap;gap:4px}.jobs button{padding:2px 8px;font-size:13px}
+
+/* Field equipment and map case */
+:root{--ink:#191a16;--panel:#1b1d19f5;--line:#555649;--paper:#f0ebdc;--dim:#b3b4a5;--amber:#eab35c;--ice:#7dbab6}
+#game:after{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse at 50% 46%,transparent 50%,#27170630)}
+button{border-radius:2px;background:linear-gradient(#41443b,#32342d);border-color:#5b5e50;box-shadow:0 1px 2px #0005}
+button:hover{background:#565746}
+#top,.card,#panel,#ctx,.sheet,#away{border-radius:2px;background:linear-gradient(125deg,#35362ff7,#1b1d19fa 65%);border:1px solid #131410;box-shadow:inset 0 0 0 1px #bba67c47,0 3px 9px #160e0866}
+#top{padding:7px 10px 7px 15px;border-left:3px solid var(--amber)}
+.clock b,.who b,.sheet h1,h3{font-family:"Arial Narrow",sans-serif;text-transform:uppercase;letter-spacing:.07em}
+.clock b,.who b{font-size:13px}
+.clock span,#log time,.bag b{font:12px monospace;color:#e5c28a}
+#log p{background:#191a16dc;border-left:2px solid #baa781;border-radius:1px}
+.card.sel{box-shadow:inset 0 2px var(--amber),inset 0 0 0 1px #ae9056,0 3px 8px #0005}
+.card img,.talk img,.roles img,.yard img{image-rendering:auto;background:radial-gradient(ellipse at center,#a69771,#4e5143 80%);border-radius:1px;box-shadow:0 0 0 1px #99865c80}
+.bars i{height:4px;border-radius:0}
+.rest u{background:#a6b887}
+.bag button{display:inline-flex;align-items:center;padding:4px 6px;background:#151712;border-color:#575746}
+.bag button:hover{border-color:var(--amber)}
+.bag svg{pointer-events:none;filter:drop-shadow(1px 2px 1px #0009)}
+.gear span,.chips em{background:#494b40}
+#map{border-radius:1px;box-shadow:0 0 0 1px #918467,0 0 0 6px #282922,0 0 0 7px #141410,0 4px 18px #0009}
+#modal{background:#16160f55}
+.sheet.intro{border-top:3px solid var(--amber);background:linear-gradient(135deg,#31342dfa,#151713fc 80%)}
+.intro h1{font-size:clamp(28px,6vw,48px);font-weight:900;color:#eee5d3;letter-spacing:.08em}
+.intro h1:before{content:"";display:inline-block;width:.27em;height:.77em;margin-right:.22em;background:repeating-linear-gradient(135deg,var(--amber) 0 4px,transparent 4px 7px)}
+#bubbles div{background:#20221ded;color:#fff4d9;border:1px solid #cab48680;box-shadow:0 2px 4px #0004;font-size:12px}
