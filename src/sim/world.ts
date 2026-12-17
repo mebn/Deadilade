@@ -44,7 +44,7 @@ export class World {
     this.note('Day 1. Birdsong, warm grass, and something moving between the houses.', 'info');
   }
 
-  get squad() { return this.survivors.filter((s) => s.faction === 'squad'); }
+  get squad() { return this.survivors.filter((s) => s.faction === 'squad' && !s.dead); }
   get day() { return Math.floor(this.time / DAY) + 1; }
   get hour() { return ((this.time % DAY) / DAY) * 24; }
   /** 0 at noon, 1 in deep night. */

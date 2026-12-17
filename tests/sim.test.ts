@@ -69,3 +69,8 @@ it('plays three unattended days on several seeds without breaking', () => {
   }
   console.table(rows);
 }, 120000);
+it('the dead leave the squad at once and stop seeing for it', () => {
+  const w = quiet(2); const [a, b] = w.squad; b.x = b.px = 20; b.y = b.py = 85; a.hp = 0; a.downed = 0.01; const z = w.addZombie(a.x + 3, a.y); z.stagger = 99;
+  run(w, 0.5); expect(a.dead).toBe(true); expect(w.squad).toEqual([b]); expect(w.visible.has(z.id)).toBe(false); expect(w.over).toBe(false);
+  b.hp = 0; b.downed = 0.01; run(w, 0.5); expect(w.over).toBe(true); expect(w.squad).toHaveLength(0);
+});
