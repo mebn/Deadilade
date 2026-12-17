@@ -210,6 +210,9 @@ export function makeMap(seed: number): GameMap {
     if (lineDist(p, m.river) < 3.6 && !m.bridges.some((b) => inRect(b, p.x, p.y, -0.3))) { m.grid[cy * GW + cx] = LOW; m.water[cy * GW + cx] = 1; }
   }
 
+  const onLake = (p: Pt, k: number) => { const a = Math.atan2((p.y - m.lake.y) / m.lake.ry, (p.x - m.lake.x) / m.lake.rx); return Math.hypot((p.x - m.lake.x) / m.lake.rx, (p.y - m.lake.y) / m.lake.ry) < k * (1 + 0.04 * Math.sin(a * 3 + 1) + 0.02 * Math.sin(a * 7)); };
+  for (let cy = 0; cy < GH; cy++) for (let cx = 0; cx < GW; cx++) if (onLake({ x: (cx + 0.5) * CELL, y: (cy + 0.5) * CELL }, 1)) { m.grid[cy * GW + cx] = LOW; m.water[cy * GW + cx] = 1; }
+
   BUILDINGS.forEach(([name, kind, x, y, w, h, rot, roof, wall], id) => {
     const b: Building = { id, name, kind, x, y, w, h, rot: rot * deg, openings: [], pieces: [], doors: [], containers: [], beds: [], roof, wall, height: kind === 'church' ? 4.4 : kind === 'barn' || kind === 'warehouse' ? 3.6 : 2.7 };
     m.buildings.push(b);
@@ -298,7 +301,7 @@ export function makeMap(seed: number): GameMap {
   for (const [x, y, r] of [[58, 118, 20], [70, 126, -35], [61, 131, 60], [77, 116, 5], [23, 119, 0]]) boxProp('hay', x, y, r, 1.6, 1.4);
   for (const [x, y, r] of [[84, 17, -20], [91, 16, 25], [93, 23, 80]]) boxProp('tent', x, y, r, 3, 2.2);
   prop('campfire', 88, 20.5, 0, 0.3);
-  for (const [x, y, t, l] of [[86.5, 24, 'kitchen', 'Cool box'], [95, 18.5, 'hunter', 'Camp crate'], [123, 48.5, 'guns', 'Ammo crate'], [135, 66.2, 'guns', 'Ammo crate'], [134, 70.5, 'medical', 'Field medic box'], [147, 124, 'work', 'Tool crate'], [165, 35.5, 'home', 'Fishing box'], [75, 34, 'home', 'Backpack in the snow']] as [number, number, LootTable, string][]) {
+  for (const [x, y, t, l] of [[86.5, 24, 'kitchen', 'Cool box'], [95, 18.5, 'hunter', 'Camp crate'], [123, 48.5, 'guns', 'Ammo crate'], [135, 66.2, 'guns', 'Ammo crate'], [134, 70.5, 'medical', 'Field medic box'], [147, 124, 'work', 'Tool crate'], [165, 35.5, 'home', 'Fishing box'], [75, 34, 'home', 'Lost backpack']] as [number, number, LootTable, string][]) {
     boxProp('crate', x, y, rng.range(-30, 30), 0.9, 0.9); addContainer(l, x, y, t, -1);
   }
   for (const [x, y] of [[19, 79.5], [148, 105], [166, 104.5], [183, 105], [9, 79.8], [141, 121.5]]) prop('barrel', x, y, 0, 0.3);
@@ -307,7 +310,7 @@ export function makeMap(seed: number): GameMap {
     const q = a[i + 1], l = Math.hypot(q.x - p.x, q.y - p.y), x = p.x + ((q.y - p.y) / l) * 4.4, y = p.y - ((q.x - p.x) / l) * 4.4;
     if (x > 2 && x < W - 2 && !nearHouse({ x, y }, 0.8) && m.grid[idx(x, y)] === FREE) prop('pole', x, y, 0, 0.2);
   });
-  for (const [x, y, r] of [[117, 60, 2], [122, 64, 1.6], [125, 69, 2.3], [133, 63, 1.5], [119, 50, 2.2], [132, 50, 1.7], [138, 72.5, 1.4], [106, 64, 1.5], [87, 63.5, 1.3], [145, 57.5, 1.5], [109, 74, 1.9], [44, 82, 1.4], [156, 71, 1.8]]) m.craters.push({ x, y, r });
+  for (const [x, y, r] of [[107, 58, 2], [122, 64, 1.6], [125, 69, 2.3], [133, 63, 1.5], [108, 47, 2.2], [132, 50, 1.7], [138, 72.5, 1.4], [106, 64, 1.5], [87, 63.5, 1.3], [145, 57.5, 1.5], [98, 74, 1.9], [44, 82, 1.4], [156, 71, 1.8]]) m.craters.push({ x, y, r });
 
   // Woods: each zone has its own density, so there are thickets, clearings and open ground.
   const woods: [number, number, number, number, number][] = [[22, 22, 34, 24, 0.8], [88, 14, 24, 18, 0.5], [150, 18, 45, 24, 0.35], [184, 40, 14, 30, 0.7], [120, 122, 18, 18, 0.75], [100, 130, 14, 18, 0.5], [6, 100, 10, 16, 0.6], [184, 132, 12, 14, 0.6], [76, 98, 12, 9, 0.35], [8, 52, 14, 16, 0.6], [112, 98, 14, 8, 0.4]];
@@ -341,6 +344,7 @@ export function makeMap(seed: number): GameMap {
     const x = a.x + (s * (b.y - a.y) * 4.4) / l, y = a.y - (s * (b.x - a.x) * 4.4) / l, i = idx(x, y);
     if (i >= 0 && main[i] && m.grid[i] === FREE && !m.bridges.some((q) => inRect(q, x, y, 1))) m.riverBanks.push({ x, y });
   }
+  for (let a = 0; a < 6.28; a += 0.2) { const x = m.lake.x + Math.cos(a) * m.lake.rx * 1.1, y = m.lake.y + Math.sin(a) * m.lake.ry * 1.12, i = idx(x, y); if (i >= 0 && main[i] && m.grid[i] === FREE) m.riverBanks.push({ x, y }); }
   return m;
 }
 
