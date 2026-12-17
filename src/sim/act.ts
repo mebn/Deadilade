@@ -86,7 +86,7 @@ export function act(w: World, s: Survivor, dt: number) {
     case 'hideBite': s.bite!.plan = 'hide'; speak(); return done();
     case 'denyBite': s.bite!.plan = 'deny'; s.bite!.known = true; speak(); if (s.faction === 'squad') w.note(`${s.name} was bitten on the ${s.bite!.part} and doesn't think it matters.`, 'bad', s); w.alert(s, `${s.name} was bitten on the ${s.bite!.part}`); return done();
     case 'leave': case 'depart': {
-      speak(); if (a.kind === 'leave' && s.faction === 'squad' && !a.running) { a.running = true; w.note(s.bite ? `${s.name} walked off alone so they wouldn't turn among friends.` : `${s.name} has left the group.`, 'grim', s); s.faction = 'stranger'; s.met = true; s.stayT = 0; s.group = -s.id; s.orders = []; if (w.squad.length === 0) { w.over = true; w.note('There is nobody left to lead.', 'grim'); } return; }
+      speak(); if (a.kind === 'leave' && s.faction === 'squad' && !a.running) { a.running = true; w.note(s.bite ? `${s.name} walked off alone so they wouldn't turn among friends.` : `${s.name} has left the group.`, 'grim', s); s.faction = 'stranger'; s.met = true; s.stayT = 0; s.group = -s.id; s.orders = []; if (!w.adults.length) w.abandon(); return; }
       a.pos ??= [{ x: 1.5, y: s.y }, { x: W - 1.5, y: s.y }, { x: s.x, y: 1.5 }, { x: s.x, y: H - 1.5 }].sort((p, q) => dist(p, s) - dist(q, s))[0];
       if (w.goTo(s, a.pos, 2.5, w.speed(s), dt)) w.remove(s); return;
     }
@@ -111,7 +111,7 @@ function hit(w: World, s: Survivor, u: Unit, dmg: number) {
 /** Pick somewhere to run: away from every known threat, reachable, and preferably near friends. */
 function refuge(w: World, s: Survivor): Pt {
   let best: Pt = { x: s.x, y: s.y }, top = -Infinity; const foes = s.threats.map((t) => w.byId.get(t.id)).filter((u): u is Unit => !!u);
-  const pal = w.survivors.find((o) => o !== s && o.faction === s.faction && !o.dead && !o.downed && dist(o, s) < 25);
+  const home = s.faction === 'squad' && w.home !== null ? w.map.buildings[w.home] : null, pal = w.survivors.find((o) => o !== s && o.faction === s.faction && !o.dead && !o.downed && dist(o, s) < 25);
   for (let i = 0; i < 16; i++) for (const r of [5, 11]) {
     const p = { x: s.x + Math.cos((i / 8) * Math.PI) * r, y: s.y + Math.sin((i / 8) * Math.PI) * r };
     if (p.x < 2 || p.y < 2 || p.x > W - 2 || p.y > H - 2) continue;
@@ -119,6 +119,7 @@ function refuge(w: World, s: Survivor): Pt {
     let v = w.path.walkLine(s.x, s.y, q.x, q.y) ? 3 : -2;
     for (const f of foes) { v += Math.min(14, dist(f, q)) / Math.sqrt(foes.length); const t = ((f.x - s.x) * (q.x - s.x) + (f.y - s.y) * (q.y - s.y)) / (dist(q, s) * Math.max(0.1, dist(f, s))); if (t > 0.5) v -= 14 * t / Math.max(1, dist(f, s)); }
     if (pal) v -= dist(pal, q) * 0.12;
+    if (home && dist(home, s) < 50) v -= dist(home, q) * 0.15;
     if (v > top) { top = v; best = q; }
   }
   return best;

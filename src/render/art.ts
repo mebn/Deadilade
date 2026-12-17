@@ -1,4 +1,5 @@
 import { CanvasSource, Rectangle, Texture } from 'pixi.js';
+import type { Animal, Figure, Struct, VehicleKind, ZType } from '../sim/types';
 import { H, W, inPoly, toWorld, type Building, type Furniture, type GameMap, type Prop, type Pt } from '../sim/map';
 import { Rng } from '../sim/rng';
 
@@ -256,12 +257,15 @@ export function housePic(a: Atlas, b: Building): Pic {
 // ---------- people ----------
 export const CELLW = 40, CELLH = 46, DIRS = 8;
 export const POSE = { idle: 0, walk: 1, act: 5, crouch: 6, lie: 7 } as const;
-export interface Look { skin: string; hair: string; coat: string; legs: string; hat: string | null; pack: string | null; zombie: boolean; noL: boolean; noR: boolean; weapon: 'none' | 'blade' | 'bat' | 'gun' | 'long' }
+export interface Look { skin: string; hair: string; coat: string; legs: string; hat: string | null; pack: string | null; zombie: boolean; noL: boolean; noR: boolean; weapon: 'none' | 'blade' | 'bat' | 'gun' | 'long' | 'spear'; figure: Figure; style: number; hook: boolean; type: ZType }
 const pick = <T,>(xs: T[], n: number) => xs[((n % xs.length) + xs.length) % xs.length];
-export function survivorLook(seed: number): Omit<Look, 'noL' | 'noR' | 'weapon' | 'zombie'> {
-  return { skin: pick(['#e9bd98', '#d9a27a', '#a8714c', '#7c5136', '#f0cba9'], seed), hair: pick(['#3a2a20', '#8a5a2e', '#c9a35a', '#1f1d22', '#7d7a78', '#9b4a2c'], seed >> 2), coat: pick(['#c8553d', '#e0a43b', '#3f7d8c', '#5f8a4a', '#8a5a92', '#d0764a', '#3d5fa0', '#b23a55'], seed >> 1), legs: pick(['#3d4554', '#5a4a3c', '#2f3a3a', '#4b4560'], seed >> 3), hat: pick([null, '#c8473d', '#f0e6d2', null, '#37506b', '#7d8f4a'], seed >> 4), pack: pick(['#6b5638', '#4b5b44', null, '#74402f'], seed >> 5) };
+export function survivorLook(seed: number, figure: Figure): Omit<Look, 'noL' | 'noR' | 'weapon' | 'zombie' | 'hook' | 'type'> {
+  return { figure, style: seed % 7, skin: pick(['#e9bd98', '#d9a27a', '#a8714c', '#7c5136', '#f0cba9'], seed), hair: pick(['#3a2a20', '#8a5a2e', '#c9a35a', '#1f1d22', '#7d7a78', '#9b4a2c'], seed >> 2), coat: pick(['#c8553d', '#e0a43b', '#3f7d8c', '#5f8a4a', '#8a5a92', '#d0764a', '#3d5fa0', '#b23a55'], seed >> 1), legs: pick(['#3d4554', '#5a4a3c', '#2f3a3a', '#4b4560'], seed >> 3), hat: pick([null, figure === 'woman' ? null : '#c8473d', '#f0e6d2', null, '#37506b', '#7d8f4a'], seed >> 4), pack: pick(['#6b5638', '#4b5b44', null, '#74402f'], seed >> 5) };
 }
-export function zombieLook(v: number): Look { return { skin: pick(['#8fa37a', '#9aa58c', '#7d9480', '#a3a487'], v), hair: pick(['#3b3b33', '#55503f', '#2d302c'], v), coat: pick(['#5d6157', '#6d5a50', '#4c5a66', '#74705c', '#59484f', '#3f4d45'], v), legs: pick(['#3c3d3a', '#4a4038', '#34404a'], v), hat: null, pack: null, zombie: true, noL: v === 4, noR: false, weapon: 'none' }; }
+export function zombieLook(v: number, figure: Figure, type: ZType): Look {
+  const base = plainDead(v, figure); if (type === 'sprinter') return { ...base, type, coat: '#8c3b34', legs: '#26292f', skin: '#a9b48f' }; if (type === 'screamer') return { ...base, type, coat: '#c9c7b8', legs: '#c9c7b8', skin: '#c3c9b4', hair: '#26231f', style: 1 }; if (type === 'bloater') return { ...base, type, coat: '#6f7a3c', skin: '#8fa04a' }; if (type === 'brute') return { ...base, type, coat: '#2c3440', legs: '#23282f', hat: '#1e242c' }; return { ...base, type };
+}
+function plainDead(v: number, figure: Figure): Look { return { figure, style: v * 3 + 1, hook: false, type: 'walker', skin: pick(['#8fa37a', '#9aa58c', '#7d9480', '#a3a487'], v), hair: pick(['#3b3b33', '#55503f', '#2d302c'], v), coat: pick(['#5d6157', '#6d5a50', '#4c5a66', '#74705c', '#59484f', '#3f4d45'], v), legs: pick(['#3c3d3a', '#4a4038', '#34404a'], v), hat: null, pack: null, zombie: true, noL: v === 4, noR: false, weapon: 'none' }; }
 
 export function sheet(k: Look): CanvasSource {
   const [c, g] = canvas(CELLW * DIRS, CELLH * 8); g.lineCap = 'round'; g.lineJoin = 'round';
@@ -272,36 +276,95 @@ export function sheet(k: Look): CanvasSource {
 function person(g: Ctx, ox: number, oy: number, dir: number, pose: number, k: Look) {
   const lie = pose === POSE.lie, cr = pose === POSE.crouch, act = pose === POSE.act, fx = Math.cos(dir), fy = Math.sin(dir), step = pose >= 1 && pose <= 4 ? Math.sin(((pose - 1) / 4) * Math.PI * 2 + 0.6) : 0, bob = pose >= 1 && pose <= 4 ? Math.abs(step) * 0.06 : 0;
   // f = forwards, r = to the right, z = up (metres). Lying down tips the body backwards onto the ground.
-  const P = (f: number, r: number, z: number): [number, number, number] => { if (lie) { const t = z; z = 0.18 + Math.max(0, f) * 0.5; f = 0.8 - t; } const x = fx * f - fy * r, y = fy * f + fx * r; return [ox + x * PPM, oy + y * PPM * K - z * PPM * ZK, y]; };
+  const kid = k.figure === 'kid', size = kid ? 0.7 : k.type === 'brute' ? 1.22 : k.figure === 'woman' ? 0.95 : 1, crawl = k.type === 'crawler', wide = k.type === 'bloater' ? 1.75 : k.type === 'brute' ? 1.35 : k.figure === 'woman' ? 0.84 : 1;
+  const P = (f: number, r: number, z: number): [number, number, number] => { f *= size; r *= size * Math.min(1.4, wide); z *= size;
+    if (crawl && !lie) { const t = z; z = 0.16 + (t > 1.4 ? 0.14 : 0); f = t - 0.9 + f * 0.6; } if (lie) { const t = z; z = 0.18 + Math.max(0, f) * 0.5; f = 0.8 - t; } const x = fx * f - fy * r, y = fy * f + fx * r; return [ox + x * PPM, oy + y * PPM * K - z * PPM * ZK, y]; };
   const parts: { y: number; d: () => void }[] = [];
   const limb = (a: [number, number, number], b: [number, number, number], w: number, col: string, bias = 0) => parts.push({ y: (a[2] + b[2]) / 2 + bias, d: () => { g.strokeStyle = col; g.lineWidth = w; g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke(); } });
   const low = cr ? 0.35 : 0, hip = 0.72 - low + bob, sh = 1.28 - low + bob, lean = k.zombie ? 0.14 : cr ? 0.25 : pose >= 1 && pose <= 4 ? 0.08 : 0;
   for (const s of [-1, 1]) { const f = step * s * 0.34; limb(P(0, s * 0.13, hip), P(f + (cr ? (s > 0 ? 0.3 : -0.1) : 0), s * 0.15, 0.06 + (step * s > 0.2 ? 0.07 : 0)), 4.4, k.legs, -0.05); limb(P(f + (cr ? (s > 0 ? 0.3 : -0.1) : 0), s * 0.15, 0.05), P(f + 0.1 + (cr ? (s > 0 ? 0.3 : -0.1) : 0), s * 0.15, 0.04), 4, '#262329', -0.05); }
   const a = P(lean * 0.3, 0, hip + 0.04), b = P(lean, 0, sh);
-  parts.push({ y: (a[2] + b[2]) / 2, d: () => { g.strokeStyle = shade(k.coat, 0.78); g.lineWidth = 10.5; g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke(); g.strokeStyle = k.coat; g.lineWidth = 7.6; g.beginPath(); g.moveTo(a[0] - 1.2, a[1] - 0.5); g.lineTo(b[0] - 1.2, b[1] - 0.5); g.stroke(); if (k.zombie) { g.fillStyle = '#6e2a26'; g.fillRect(b[0] - 2, b[1] + 3, 3, 4); } } });
+  parts.push({ y: (a[2] + b[2]) / 2, d: () => { g.strokeStyle = shade(k.coat, 0.78); g.lineWidth = 10.5 * size * wide; g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke(); g.strokeStyle = k.coat; g.lineWidth = 7.6 * size * wide; g.beginPath(); g.moveTo(a[0] - 1.2, a[1] - 0.5); g.lineTo(b[0] - 1.2, b[1] - 0.5); g.stroke(); if (k.figure === 'woman' && !lie && !crawl && k.style % 3 === 0 && k.type !== 'brute') { const h = P(lean * 0.2, 0, hip - 0.22); g.fillStyle = shade(k.coat, 0.86); g.beginPath(); g.moveTo(a[0] - 4, a[1] - 2); g.lineTo(a[0] + 4, a[1] - 2); g.lineTo(h[0] + 6.2, h[1]); g.lineTo(h[0] - 6.2, h[1]); g.fill(); }
+    if (k.type === 'brute') { g.strokeStyle = '#59636f'; g.lineWidth = 3; g.beginPath(); g.moveTo(b[0] - 5, b[1] + 4); g.lineTo(b[0] + 5, b[1] + 4); g.stroke(); }
+    if (k.zombie && !kid) { g.fillStyle = '#6e2a26'; g.fillRect(b[0] - 2, b[1] + 3, 3, 4); } } });
   if (k.pack) limb(P(-0.26, 0, hip + 0.18), P(-0.24, 0, sh - 0.08), 8, k.pack, -0.02);
   const hands: [number, number, number][] = [];
   for (const s of [-1, 1]) {
-    const S = P(lean, s * 0.27, sh - 0.06); if (s < 0 ? k.noL : k.noR) { limb(S, P(lean, s * 0.3, sh - 0.2), 4.2, '#e4dccb'); limb(P(lean, s * 0.31, sh - 0.24), P(lean, s * 0.31, sh - 0.25), 3.4, '#8c2f2a', 0.02); continue; }
-    const two = k.weapon === 'long', one = k.weapon === 'gun' || k.weapon === 'blade' || k.weapon === 'bat';
+    const S = P(lean, s * 0.27, sh - 0.06); if ((s < 0 ? k.noL : k.noR) && k.hook) { const e = P(lean + 0.12, s * 0.33, sh - 0.42), t = P(lean + 0.24, s * 0.33, sh - 0.36); limb(S, e, 3.6, k.coat, 0.03); limb(e, t, 1.8, '#d3dade', 0.07); continue; } if (s < 0 ? k.noL : k.noR) { limb(S, P(lean, s * 0.3, sh - 0.2), 4.2, '#e4dccb'); limb(P(lean, s * 0.31, sh - 0.24), P(lean, s * 0.31, sh - 0.25), 3.4, '#8c2f2a', 0.02); continue; }
+    const two = k.weapon === 'long' || k.weapon === 'spear', one = k.weapon === 'gun' || k.weapon === 'blade' || k.weapon === 'bat';
     const Hh = k.zombie ? (act ? P(0.75, s * 0.12, sh - 0.02) : P(0.5, s * 0.2, sh - 0.12 + step * s * 0.08)) : cr ? P(0.5, s * 0.12, 0.45) : act ? (two || (one && s > 0) ? P(0.5, two ? 0.08 + s * 0.06 : 0.12, sh - 0.1) : k.weapon === 'none' ? P(s > 0 ? 0.62 : 0.2, s * 0.14, sh - 0.12) : P(0.22, s * 0.28, sh - 0.35)) : two ? P(0.3, s * 0.16, hip + 0.16) : P(-step * s * 0.22 + 0.06, s * 0.33, hip + 0.04);
     const E: [number, number, number] = [S[0] + (Hh[0] - S[0]) * 0.42, S[1] + (Hh[1] - S[1]) * 0.42, S[2] + (Hh[2] - S[2]) * 0.42]; limb(E, Hh, 3.2, shade(k.skin, 0.92), 0.025); limb(S, E, 4, shade(k.coat, 0.9), 0.03); limb(Hh, Hh, 3.6, k.skin, 0.06); hands[s < 0 ? 0 : 1] = Hh;
   }
   const hand = hands[1] ?? hands[0];
   if (hand && k.weapon !== 'none' && !cr && !lie) {
-    const gun = k.weapon === 'gun' || k.weapon === 'long', l = k.weapon === 'long' ? 0.8 : k.weapon === 'gun' ? 0.34 : k.weapon === 'bat' ? 0.75 : 0.45, R0 = hands[1] ? 0.1 : -0.1;
-    const tip = act || k.weapon === 'long' ? P(act ? 0.5 + l : 0.3 + l * 0.7, act ? R0 : -0.28, act ? sh - 0.08 : hip + 0.5) : P(0.16, hands[1] ? 0.38 : -0.38, gun ? hip - 0.22 : hip - l * 0.8);
-    limb(hand, tip, k.weapon === 'bat' ? 3.2 : 2.3, gun ? '#2b2d33' : k.weapon === 'bat' ? '#b98a52' : '#c9d1d6', 0.1); if (k.weapon === 'long') limb(hand, [(hand[0] + tip[0]) / 2, (hand[1] + tip[1]) / 2, hand[2]], 3, '#6e4a2e', 0.11);
+    const gun = k.weapon === 'gun' || k.weapon === 'long', l = k.weapon === 'spear' ? 1.15 : k.weapon === 'long' ? 0.8 : k.weapon === 'gun' ? 0.34 : k.weapon === 'bat' ? 0.75 : 0.45, R0 = hands[1] ? 0.1 : -0.1;
+    const tip = act || k.weapon === 'long' || k.weapon === 'spear' ? P(act ? 0.5 + l : 0.3 + l * 0.7, act ? R0 : -0.28, act ? sh - 0.08 : hip + 0.5) : P(0.16, hands[1] ? 0.38 : -0.38, gun ? hip - 0.22 : hip - l * 0.8);
+    limb(hand, tip, k.weapon === 'bat' ? 3.2 : 2.3, gun ? '#2b2d33' : k.weapon === 'bat' || k.weapon === 'spear' ? '#b98a52' : '#c9d1d6', 0.1); if (k.weapon === 'long') limb(hand, [(hand[0] + tip[0]) / 2, (hand[1] + tip[1]) / 2, hand[2]], 3, '#6e4a2e', 0.11);
   }
   // Oversized head: most of the charm at this scale.
   const hz = sh + 0.3, h = P(lean + (k.zombie ? 0.1 : 0.03), k.zombie ? 0.05 : 0, hz), face = P(lean + 0.16, 0, hz - 0.03), eye = [P(lean + 0.24, -0.09, hz), P(lean + 0.24, 0.09, hz)];
   parts.push({ y: h[2] + 0.12, d: () => {
     const disc = (x: number, y: number, r: number, col: string) => { g.fillStyle = col; g.beginPath(); g.arc(x, y, r, 0, 6.3); g.fill(); };
-    disc(h[0], h[1], 5.3, k.hat ?? k.hair); disc(face[0], face[1] + 0.9, 4, k.skin);
-    if (k.hat) { g.fillStyle = k.hat; g.beginPath(); g.ellipse(h[0], h[1] - 2.2, 5.2, 3.6, 0, 0, 6.3); g.fill(); if (fy > -0.5) { g.strokeStyle = shade(k.hat, 0.7); g.lineWidth = 2; g.beginPath(); g.moveTo(h[0] + fx * 3 - fy * 3, h[1] - 1 + fy * 3 + fx * 1.5); g.lineTo(h[0] + fx * 6 + fy * 2, h[1] - 0.6 + fy * 3.4 - fx * 0.5); g.stroke(); } } else { g.fillStyle = k.hair; g.beginPath(); g.ellipse(h[0] - fx * 0.8, h[1] - 2.8, 5, 3, 0, 0, 6.3); g.fill(); }
+    const hs = kid ? 0.86 : 1, long = k.figure === 'woman' && k.style % 4 < 2 || kid && k.style % 3 === 0, back = P(lean - 0.2, 0, hz - 0.22);
+    if (long && !lie) { g.fillStyle = k.hair; g.beginPath(); g.ellipse(back[0], back[1], 5, 5.6, 0, 0, 6.3); g.fill(); } else if (k.figure === 'woman' && k.style % 4 === 2) disc(back[0], back[1] - 4, 2.8, k.hair); else if (k.figure === 'woman' && k.style % 4 === 3) { const t = P(lean - 0.42, 0, hz - 0.2); g.strokeStyle = k.hair; g.lineWidth = 2.8; g.beginPath(); g.moveTo(h[0], h[1] - 1); g.lineTo(t[0], t[1]); g.stroke(); }
+    const bald = k.figure === 'man' && k.style === 5; disc(h[0], h[1], 5.3 * hs, k.hat ?? (bald ? k.skin : k.hair)); disc(face[0], face[1] + 0.9, 4 * hs, k.skin); if (k.figure === 'man' && k.style % 3 === 1 && fy > -0.5) { g.fillStyle = k.hair; g.beginPath(); g.ellipse(face[0] + fx, face[1] + 3.2, 3.4, 2.2, 0, 0, 6.3); g.fill(); } if (k.type === 'screamer' && fy > -0.4) disc(face[0] + fx * 2, face[1] + 2.6, 1.7, '#2a1216');
+    if (k.hat) { g.fillStyle = k.hat; g.beginPath(); g.ellipse(h[0], h[1] - 2.2, 5.2, 3.6, 0, 0, 6.3); g.fill(); if (fy > -0.5) { g.strokeStyle = shade(k.hat, 0.7); g.lineWidth = 2; g.beginPath(); g.moveTo(h[0] + fx * 3 - fy * 3, h[1] - 1 + fy * 3 + fx * 1.5); g.lineTo(h[0] + fx * 6 + fy * 2, h[1] - 0.6 + fy * 3.4 - fx * 0.5); g.stroke(); } } else if (!bald) { g.fillStyle = k.hair; g.beginPath(); g.ellipse(h[0] - fx * 0.8, h[1] - 2.8, 5, 3, 0, 0, 6.3); g.fill(); }
     if (fy > -0.35 && !lie) for (const q of eye) { g.fillStyle = k.zombie ? '#f3e27a' : '#1e1a1c'; g.fillRect(Math.round(q[0] - 0.5), Math.round(q[1] + 0.2), 1.4, 1.8); }
   } });
   parts.sort((p, q) => p.y - q.y).forEach((p) => p.d());
 }
 export const softDot = (r: number, col: string) => { const [c, g] = canvas(r * 2, r * 2), q = g.createRadialGradient(r, r, 0, r, r, r); q.addColorStop(0, col); q.addColorStop(1, col.replace(/[\d.]+\)$/, '0)')); g.fillStyle = q; g.fillRect(0, 0, r * 2, r * 2); return c; };
 export { inPoly };
+
+// ---------- vehicles ----------
+const PAINT = ['#b8473a', '#3f6f9c', '#d9b24c', '#e4e0d4', '#4e7a52', '#7d8a94', '#c9763a', '#3d4450'];
+const vcache = new Map<string, Pic>(); export const VDIRS = 24;
+/** Each vehicle is a handful of boxes seen from any of 24 headings. */
+export function vehiclePic(a: Atlas, kind: VehicleKind, look: number, d: number, broken: boolean): Pic {
+  const key = `${kind}|${look % 8}|${d}|${broken}`, had = vcache.get(key); if (had) return had; const r = (d / VDIRS) * Math.PI * 2, c = Math.cos(r), s = Math.sin(r), col = broken ? mix(PAINT[look % 8], '#5c4a3c', 0.55) : PAINT[look % 8], glass = broken ? '#1c2126' : '#4c6a7a', bike = kind === 'motorbike' || kind === 'bicycle', pen = new Pen(bike ? 1.3 : 2.9, bike ? 1.4 : 2.4);
+  const parts: [number, () => void][] = [], box = (f: number, q: number, w: number, h: number, z0: number, z1: number, k: string, top?: string) => parts.push([z0 * 4 + f * s + q * c, () => pen.box(f * c - q * s, f * s + q * c, w, h, r, z0, z1, k, top)]), at = (f: number, q: number, z: number): P3 => [f * c - q * s, f * s + q * c, z];
+  if (bike) { const m = kind === 'motorbike', ring = (f: number) => { const pts = Array.from({ length: 13 }, (_, i) => at(f + Math.cos(i * 0.524) * 0.32, 0, 0.34 + Math.sin(i * 0.524) * 0.32)); for (let i = 1; i < 13; i++) pen.line(pts[i - 1], pts[i], m ? 3 : 1.6, '#25272c'); }; ring(-0.55); ring(0.55); if (m) { pen.box(0, 0, 0.9, 0.3, r, 0.4, 0.75, col); pen.box(-0.35 * c, -0.35 * s, 0.6, 0.28, r, 0.75, 0.83, '#26262a'); } else { pen.line(at(-0.55, 0, 0.34), at(0, 0, 0.75), 1.6, col); pen.line(at(0, 0, 0.75), at(0.45, 0, 0.75), 1.6, col); pen.line(at(0, 0, 0.35), at(0.45, 0, 0.75), 1.6, col); pen.box(-0.1 * c, -0.1 * s, 0.3, 0.16, r, 0.82, 0.88, '#33261e'); } pen.line(at(0.55, 0, 0.34), at(0.45, 0, 0.95), 2, '#8b9299'); pen.line(at(0.45, -0.28, 0.98), at(0.45, 0.28, 0.98), 2, '#2b2d33'); }
+  else {
+    const L = { hatchback: 3.4, estate: 4.3, pickup: 4.6, van: 4.7 }[kind as 'van'], wd = kind === 'van' ? 1.9 : 1.75, lift = kind === 'pickup' ? 0.32 : 0.2; for (const f of [-L * 0.32, L * 0.32]) for (const q of [-wd / 2 + 0.1, wd / 2 - 0.1]) box(f, q, 0.65, 0.22, 0, 0.5, '#1f2125');
+    box(0, 0, L, wd, lift, lift + 0.6, col, shade(col, 1.12)); const z = lift + 0.6;
+    if (kind === 'van') { box(-0.35, 0, L * 0.82, wd - 0.06, z, 1.95, col, shade(col, 1.2)); box(L * 0.335, 0, 0.12, wd - 0.2, z + 0.2, 1.7, glass); } else if (kind === 'pickup') { box(0.45, 0, 1.5, wd - 0.15, z, 1.5, glass, shade(col, 1.2)); box(-1.35, 0, 1.6, wd - 0.35, z - 0.05, z, '#2f2c2a', '#4a423a'); } else { const w = kind === 'estate' ? 2.6 : 1.9; box(kind === 'estate' ? -0.55 : -0.4, 0, w, wd - 0.2, z, z + 0.52, glass, shade(col, 1.2)); if (kind === 'estate') for (const q of [-0.5, 0.5]) box(-0.55, q, 2, 0.06, z + 0.56, z + 0.6, '#9aa1a6'); }
+    parts.sort((p, q) => p[0] - q[0]).forEach((p) => p[1]()); for (const q of [-0.6, 0.6]) if (s > -0.5) pen.line(at(L / 2, q, lift + 0.4), at(L / 2, q * 1.15, lift + 0.4), 2, broken ? '#5a5a52' : '#fff0b8'); if (s < 0.4) for (const q of [-0.65, 0.65]) pen.line(at(-L / 2, q, lift + 0.42), at(-L / 2, q * 1.1, lift + 0.42), 2, '#c23b2e'); if (broken) pen.line(at(L * 0.2, -0.3, z + 0.02), at(L * 0.42, 0.4, z + 0.02), 1.5, '#17181a');
+  }
+  const p = pen.done(a, true, 8); vcache.set(key, p); return p;
+}
+
+// ---------- things you build ----------
+const scache = new Map<string, Pic>();
+export function structPic(a: Atlas, t: Struct): Pic {
+  const stage = t.kind === 'garden' && t.built ? (t.t <= 0 ? 3 : t.t < 320 ? 2 : t.t < 650 ? 1 : 0) : t.kind === 'collector' ? (t.amount >= 2 ? 1 : 0) : 0, key = `${t.kind}|${t.built}|${stage}|${t.rot.toFixed(2)}`, had = scache.get(key); if (had) return had; const r = t.rot, c = Math.cos(r), s = Math.sin(r), w = '#93734d', pen = new Pen(1.7, 4.4), at = (f: number, q: number, z: number): P3 => [f * c - q * s, f * s + q * c, z];
+  if (!t.built) { const [W2, H2] = ({ wall: [2, 0.4], gate: [2, 0.4], spikes: [2, 1], tower: [1.8, 1.8], garden: [2, 1.4], bed: [1.9, 1], workbench: [1.8, 0.9] } as Record<string, [number, number]>)[t.kind] ?? [1, 1]; for (const [x, y] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) pen.line(at((x * W2) / 2, (y * H2) / 2, 0), at((x * W2) / 2, (y * H2) / 2, 0.45), 2.2, '#e8c77e'); for (const [p, q] of [[[-1, -1], [1, -1]], [[1, -1], [1, 1]], [[1, 1], [-1, 1]], [[-1, 1], [-1, -1]]]) pen.line(at((p[0] * W2) / 2, (p[1] * H2) / 2, 0.35), at((q[0] * W2) / 2, (q[1] * H2) / 2, 0.35), 1, '#f4efe2'); }
+  else switch (t.kind) {
+    case 'wall': case 'gate': { const n = 8; const ps = Array.from({ length: n }, (_, i) => -0.95 + (i * 1.9) / (n - 1)); for (const f of s >= 0 ? ps : ps.reverse()) pen.box(f * c, f * s, 0.25, 0.14, r, 0, 1.25 + ((i) => (i % 2) * 0.12)(Math.round(f * 4)), t.kind === 'gate' ? '#a98a5c' : w); for (const z of [0.4, 0.95]) pen.line(at(-1, 0.1, z), at(1, 0.1, z), 2, shade(w, 0.65)); if (t.kind === 'gate') { pen.line(at(-0.8, 0.11, 0.4), at(0.8, 0.11, 0.95), 2, shade(w, 0.65)); pen.line(at(0.75, 0.14, 0.7), at(0.75, 0.14, 0.7), 3, '#3a3d42'); } break; }
+    case 'spikes': for (let i = 0; i < 6; i++) { const f = -0.9 + i * 0.36; pen.line(at(f, -0.35, 0), at(f + 0.1, 0.4, 0.75), 2.6, i % 2 ? w : shade(w, 0.8)); pen.line(at(f + 0.1, 0.4, 0.75), at(f + 0.1, 0.4, 0.75), 1.4, '#e9d9b4'); } pen.line(at(-1, 0, 0.25), at(1, 0, 0.25), 2.4, shade(w, 0.7)); break;
+    case 'tower': for (const [x, y] of [[-0.8, -0.8], [0.8, -0.8], [-0.8, 0.8], [0.8, 0.8]]) pen.line(at(x, y, 0), at(x * 0.85, y * 0.85, 2.5), 3, shade(w, 0.75)); pen.line(at(-0.8, 0.8, 0.4), at(0.75, 0.75, 2), 2, shade(w, 0.65)); pen.box(0, 0, 1.9, 1.9, r, 2.4, 2.55, w, '#b08f63'); for (const [x, y] of [[-0.9, -0.9], [0.9, -0.9], [0.9, 0.9], [-0.9, 0.9]]) pen.line(at(x, y, 2.55), at(x, y, 3.2), 2, w); pen.line(at(-0.9, 0.9, 3.1), at(0.9, 0.9, 3.1), 2, w); pen.line(at(0.5, 1, 0), at(0.4, 0.95, 2.5), 1.6, '#c8a872'); pen.line(at(0.8, 1, 0), at(0.7, 0.95, 2.5), 1.6, '#c8a872'); for (let z = 0.3; z < 2.5; z += 0.35) pen.line(at(0.5, 1, z), at(0.75, 1, z), 1.3, '#c8a872'); break;
+    case 'campfire': for (let i = 0; i < 9; i++) { const q = i * 0.7; pen.line(at(Math.cos(q) * 0.48, Math.sin(q) * 0.48, 0.05), at(Math.cos(q) * 0.48, Math.sin(q) * 0.48, 0.1), 3.6, '#7b7c7a'); } pen.line(at(-0.3, 0, 0.1), at(0.3, 0.1, 0.2), 3, '#3a2a20'); pen.line(at(0.2, -0.2, 0.1), at(-0.15, 0.2, 0.25), 3, '#54392a'); break;
+    case 'workbench': pen.box(0, 0, 1.7, 0.8, r, 0, 0.75, shade(w, 0.8)); pen.box(0, 0, 1.8, 0.9, r, 0.75, 0.85, w, '#b7966a'); pen.box(0.5 * c, 0.5 * s, 0.35, 0.3, r, 0.85, 1.05, '#5f6a72'); pen.line(at(-0.5, -0.1, 0.9), at(-0.1, 0.1, 0.9), 2, '#c0392b'); break;
+    case 'collector': { for (let z = 0; z < 1; z += 0.05) { const [x, y] = pen.p([0, 0, z]); pen.g.fillStyle = z % 0.35 < 0.06 ? '#4e5a60' : '#3f7183'; pen.g.beginPath(); pen.g.ellipse(x, y, 8.5, 6, 0, 0, 6.3); pen.g.fill(); } const [x, y] = pen.p([0, 0, 1]); pen.g.fillStyle = '#28404a'; pen.g.beginPath(); pen.g.ellipse(x, y, 8, 5.4, 0, 0, 6.3); pen.g.fill(); if (stage) { pen.g.fillStyle = '#79b9cb'; pen.g.beginPath(); pen.g.ellipse(x, y + 0.6, 6.8, 4.2, 0, 0, 6.3); pen.g.fill(); } break; }
+    case 'garden': pen.box(0, 0, 2, 1.4, r, 0, 0.28, shade(w, 0.85), '#5c4430'); for (const f of [-0.65, -0.2, 0.25, 0.7]) for (const q of [-0.4, 0.05, 0.45]) if (stage) { pen.line(at(f, q, 0.28), at(f, q, 0.3 + stage * 0.13), 2 + stage, stage > 2 ? '#5f9a3d' : '#7dae4f'); if (stage === 3) pen.line(at(f + 0.08, q + 0.05, 0.4), at(f + 0.08, q + 0.05, 0.4), 3, (f + q) % 1 > 0.2 ? '#d8542f' : '#e7b13c'); } break;
+    case 'bed': pen.box(0, 0, 1.9, 1, r, 0, 0.25, w); pen.box(0, 0, 1.8, 0.9, r, 0.25, 0.4, '#d8d2c0'); pen.box(0.2 * c, 0.2 * s, 1.2, 0.92, r, 0.4, 0.46, '#5d7f8f'); pen.box(-0.7 * c, -0.7 * s, 0.35, 0.6, r, 0.4, 0.52, '#f3efe4'); break;
+    case 'crate': pen.box(0, 0, 1, 0.9, r, 0, 0.75, '#8a6b40'); pen.box(0, 0, 1.06, 0.96, r, 0.75, 0.85, '#a5834f', '#bf9b62'); pen.line(at(0, 0.5, 0.6), at(0, 0.5, 0.6), 3, '#d9c27a'); break;
+    case 'trap': for (let i = 0; i < 10; i++) { const q = i * 0.63; pen.line(at(Math.cos(q) * 0.32, Math.sin(q) * 0.32, 0.02), at(Math.cos(q) * 0.36, Math.sin(q) * 0.36, 0.18), 1.6, '#4d5358'); } pen.line(at(-0.1, 0, 0.05), at(0.1, 0, 0.05), 4, '#7a8288'); break;
+  }
+  const p = pen.done(a, t.built, 8); scache.set(key, p); return p;
+}
+
+// ---------- animals ----------
+export const ANIM_W = 40, ANIM_H = 34;
+export function animalSheet(sp: Animal['species'], v: number): CanvasSource {
+  const [c, g] = canvas(ANIM_W * DIRS, ANIM_H * 5), col = sp === 'deer' ? ['#a8703c', '#8d5c30', '#e9dcc0'] : sp === 'hare' ? ['#a08b6c', '#877357', '#f2ebdc'] : [pick(['#c98d4b', '#3b3733', '#d8cbb0'], v), pick(['#a36f36', '#2a2724', '#b3a484'], v), '#f2ebdc'], k = sp === 'deer' ? 1 : sp === 'dog' ? 0.68 : 0.42; g.lineCap = 'round';
+  for (let d = 0; d < DIRS; d++) for (let f = 0; f < 5; f++) {
+    const r = (d / DIRS) * Math.PI * 2, fx = Math.cos(r), fy = Math.sin(r), ox = d * ANIM_W + ANIM_W / 2, oy = f * ANIM_H + ANIM_H - 8, dead = f === 4, st = f < 4 && f > 0 ? Math.sin(f * 2.1) : 0, P = (a: number, b: number, z: number): [number, number, number] => { if (dead) { b += z * 0.8; z = 0.12; } const x = (fx * a - fy * b) * k, y = (fy * a + fx * b) * k; return [ox + x * PPM, oy + y * PPM * K - z * k * PPM * ZK, y]; }, L: [number, () => void][] = [];
+    const ln = (a: [number, number, number], b: [number, number, number], w: number, q: string, bias = 0) => L.push([(a[2] + b[2]) / 2 + bias, () => { g.strokeStyle = q; g.lineWidth = Math.max(1.4, w * k); g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke(); }]);
+    for (const [a, b, s] of [[-0.45, -0.16, 1], [-0.45, 0.16, -1], [0.45, -0.16, -1], [0.45, 0.16, 1]]) ln(P(a, b, 0.65), P(a + st * s * 0.3, b, 0), 3, col[1], -0.05); ln(P(-0.5, 0, 0.85), P(0.45, 0, 0.88), 11, col[0]); ln(P(-0.4, 0, 0.72), P(0.35, 0, 0.74), 5, col[2], 0.01);
+    const hz = sp === 'deer' ? 1.5 : 1.15; ln(P(0.45, 0, 0.95), P(0.72, 0, hz), 5, col[0], 0.02); ln(P(0.72, 0, hz), P(0.98, 0, hz - 0.1), 5.5, col[0], 0.05); ln(P(1.02, 0, hz - 0.12), P(1.02, 0, hz - 0.12), 3, '#231c18', 0.08); for (const b of [-0.12, 0.12]) ln(P(0.66, b, hz + 0.1), P(0.6, b * 1.6, hz + (sp === 'hare' ? 0.75 : 0.28)), sp === 'hare' ? 5 : 3, col[1], 0.06); if (sp === 'deer' && v % 2) for (const b of [-0.1, 0.1]) { ln(P(0.66, b, hz + 0.1), P(0.5, b * 4, hz + 0.6), 2, '#d9c8a0', 0.07); ln(P(0.58, b * 2.4, hz + 0.35), P(0.75, b * 4, hz + 0.6), 2, '#d9c8a0', 0.07); } if (sp === 'dog') ln(P(-0.5, 0, 0.95), P(-0.85, 0, 1.25), 3.4, col[0], 0.02); else ln(P(-0.58, 0, 0.9), P(-0.64, 0, 0.94), 5, col[2], 0.02);
+    L.sort((a, b) => a[0] - b[0]).forEach((q) => q[1]());
+  }
+  crisp(c, true, 8); return new CanvasSource({ resource: c, scaleMode: 'nearest' });
+}
+export function stumpPic(a: Atlas): Pic { const pen = new Pen(0.5, 0.6); pen.line([0, 0, 0], [0, 0, 0.25], 6, '#5d4632'); const [x, y] = pen.p([0, 0, 0.3]); pen.g.fillStyle = '#d0a874'; pen.g.beginPath(); pen.g.ellipse(x, y, 3.6, 2.5, 0, 0, 6.3); pen.g.fill(); return pen.done(a, true, 4); }
+export function rubblePic(a: Atlas, col: string): Pic { const pen = new Pen(1.2, 0.8), r = new Rng(col.length + col.charCodeAt(1)); for (let i = 0; i < 26; i++) { const x = r.range(-0.95, 0.95), y = r.range(-0.6, 0.6); pen.box(x, y, r.range(0.12, 0.4), r.range(0.1, 0.25), r.range(0, 3), 0, r.range(0.08, 0.3), shade(col, r.range(0.7, 1.1))); } return pen.done(a, true, 8); }

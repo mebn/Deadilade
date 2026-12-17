@@ -1,5 +1,6 @@
 import { FOODS } from './items';
 import { foodInStash, store, stashed, unstash } from './camp';
+import { kindly } from './fate';
 import { DAY, dist, type World } from './world';
 import type { Rng } from './rng';
 import type { Survivor } from './types';
@@ -84,7 +85,7 @@ export function steal(w: World, s: Survivor) {
   w.ask({ title: `${s.name} is the thief`, text: eye ? `${eye.name} caught ${s.name} with both hands in the food. "I was hungry," ${s.name} says. "You'd all have done it."` : `You find a small pile of wrappers under ${s.name}'s jacket. Somebody has been eating at night.`, unit: s.id, choices: [
     { label: 'Forgive them', tone: 'main', run: () => { s.trust = clamp(s.trust + 25); s.traits.loyal = Math.min(1, s.traits.loyal + 0.3); for (const o of w.adults) if (o !== s && o.traits.kind < 0.45) { o.trust = clamp(o.trust - 8); bond(o, s, -15); } return `${s.name} can't look at you, but nods.`; } },
     { label: 'Halve their rations', run: () => { s.trust = clamp(s.trust - 12); s.food = Math.min(s.food, 45); store(w, 'can', 1); for (const o of w.adults) if (o !== s) o.trust = clamp(o.trust + 4); return 'The others think that was fair.'; } },
-    { label: 'Send them away', tone: 'bad', run: () => { s.faction = 'stranger'; s.met = true; s.stayT = 0; s.group = -s.id; s.orders = []; s.action = null; for (const o of w.adults) { if (o.traits.kind > 0.55) o.trust = clamp(o.trust - 12); if (o.partner === s.id) { o.partner = null; o.trust = clamp(o.trust - 40); } } w.note(`${s.name} was sent away.`, 'grim', s); return `${s.name} leaves without a word.`; } }] });
+    { label: 'Send them away', tone: 'bad', run: () => { s.faction = 'stranger'; s.met = true; s.stayT = 0; s.group = -s.id; s.orders = []; s.action = null; for (const o of w.adults) { if (o.traits.kind > 0.55) o.trust = clamp(o.trust - 12); if (o.partner === s.id) { o.partner = null; o.trust = clamp(o.trust - 40); } } w.note(`${s.name} was sent away.`, 'grim', s); return `${s.name} leaves without a word.`; } }], auto: () => kindly(w, 0.5) ? 0 : s.trust < 30 ? 2 : 1 });
 }
 /** Somebody in the group may already know this stranger. Positive means they vouch for them. */
 export function pastWith(w: World, g: Survivor): number {

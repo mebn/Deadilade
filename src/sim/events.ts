@@ -2,6 +2,7 @@ import { FREE, H, W, idx, type Pt } from './map';
 import { ITEMS, rollLoot, type ItemId } from './items';
 import { atCamp, count, ignite, spend, stashed, store, unstash } from './camp';
 import { addAnimal } from './wild';
+import { kindly } from './fate';
 import { addVehicle } from './vehicles';
 import { DAY, dist, type World } from './world';
 import type { Survivor } from './types';
@@ -40,7 +41,7 @@ export function newHerd(w: World, n: number) {
   w.note('A horde is crossing the valley. It is marked on the map. Loud noises may turn it.', 'bad', h); return h;
 }
 function herds(w: World, dt: number) {
-  if ((w.herdT -= dt) <= 0) { w.herdT = DAY * w.rng.range(0.8, 1.4); if (w.herds.length < 2) newHerd(w, Math.min(28, 9 + w.day * 3)); }
+  if ((w.herdT -= dt) <= 0) { w.herdT = DAY * w.rng.range(1.2, 2.4); if (w.herds.length < 2) newHerd(w, Math.min(18, 9 + w.day * 3, 9 + w.adults.length * 2)); }
   for (const h of w.herds) {
     const own = w.zombies.filter((z) => z.herd === h.id && !z.dead); h.size = own.length; const t = h.path[0]; if (t) { const d = dist(h, t), s = 0.85 * dt; if (d < s + 0.2) h.path.shift(); else { h.x += ((t.x - h.x) / d) * s; h.y += ((t.y - h.y) / d) * s; } }
     if (w.tickN % 60 === h.id % 60) for (const z of own) if (z.state !== 'chase' && dist(z, h) > 4) { z.state = 'search'; z.interest = { x: h.x + Math.sin(z.id) * 4, y: h.y + Math.cos(z.id * 1.7) * 4 }; }
@@ -56,7 +57,7 @@ export function drop(w: World) {
 }
 export function radio(w: World) {
   const locks = w.map.containers.filter((c) => c.lock && !c.searched && !w.keys.has(c.lock)), l = locks[0] && w.rng.pick(locks);
-  if (l && w.rng.chance(0.6)) { const clue = w.map.containers.find((c) => c.clue === l.lock && !c.searched); if (clue) { const b = w.map.buildings[clue.building]; w.mark(b.x, b.y, 'Key somewhere here', DAY * 3); w.note(`A voice on the radio: "...left the key to the ${l.label.toLowerCase()} at ${b.name}, in a ${clue.label.toLowerCase()}..."`, 'good', b); return; } }
+  if (l && w.rng.chance(0.6)) { const clue = w.map.containers.find((c) => c.clue === l.lock && !c.searched); if (clue) { const b = w.map.buildings[clue.building]; w.mark(b.x, b.y, 'Key somewhere here', DAY * 3); w.note(`A voice on the radio: "...left the key to the ${l.label.toLowerCase()} at ${b.name}, in the ${clue.label.toLowerCase()}..."`, 'good', b); return; } }
   const full = w.map.buildings.filter((b) => b.kind !== 'warehouse' && b.containers.filter((i) => !w.map.containers[i].searched).length > 2); if (full.length) { const b = w.rng.pick(full); store2(w, b.containers); w.mark(b.x, b.y, 'Supplies left here', DAY * 2); w.note(`A voice on the radio: "If anyone is left, we hid what we couldn't carry at ${b.name}."`, 'good', b); }
 }
 function store2(w: World, ids: number[]) { const c = w.map.containers[w.rng.pick(ids.filter((i) => !w.map.containers[i].searched && !w.map.containers[i].lock))]; c?.items.push({ id: 'can', n: 3 }, { id: 'water', n: 2 }, { id: 'ammo', n: 8 }); }
@@ -67,13 +68,14 @@ export function child(w: World) {
   w.ask({ title: `A child, alone`, text: `${k.name} steps out from behind a hedge with a backpack that is far too big. "Are you the good ones?"`, unit: k.id, choices: [
     { label: 'Take them in', tone: 'main', run: () => { k.faction = 'squad'; k.trust = 80; k.stayT = 1e9; feeling(10); w.note(`${k.name} joined the group.`, 'good', k); w.tell(k, 'was taken in by the group'); return `${k.name} takes the nearest hand.`; } },
     { label: 'Give food and send them to the Sawmill', run: () => { const s = w.adults.find((q) => count(w, q, 'can') + count(w, q, 'snack') > 0); if (s) spend(w, s, count(w, s, 'can') ? { can: 1 } : { snack: 1 }); if (w.camp && w.camp.relation > -50) w.camp.relation = clamp(w.camp.relation + 12, -100); k.stayT = 0; return s ? 'The Sawmill will look after them.' : 'You have nothing to give, but you point the way.'; } },
-    { label: 'Say no', tone: 'bad', run: () => { k.stayT = 0; feeling(-14); return 'Nobody talks for a long time afterwards.'; } }] });
+    { label: 'Say no', tone: 'bad', run: () => { k.stayT = 0; feeling(-14); return 'Nobody talks for a long time afterwards.'; } }], auto: () => kindly(w, 0.35) ? 0 : 1 });
 }
 
 // ---------- the Sawmill ----------
 function rivals(w: World) {
   const c = w.camp; if (!c || w.tickN % 40) return; const folk = w.survivors.filter((s) => (s.faction === 'camp' || (s.faction === 'hostile' && s.group === -1)) && !s.dead);
-  if (c.relation > -100 && folk.filter((s) => !s.child).length < 3 && folk.length && w.hour > 7 && w.hour < 8 && w.rng.chance(0.05)) settler(w);
+  if (c.relation <= -100 && w.hour > 12 && w.hour < 13 && w.rng.chance(0.004)) { c.relation = -30; for (const s of folk) s.faction = 'camp'; w.note('The Sawmill is tired of fighting. There is peace, of a sort.', 'good'); }
+  if (c.relation > -100 && folk.filter((s) => !s.child).length < 4 && w.hour > 7 && w.hour < 8 && w.rng.chance(0.05)) settler(w);
   if (c.dealDay !== w.day) { c.dealDay = w.day; const pool: [ItemId, number][] = [['can', 1], ['water', 1], ['plank', 1], ['scrap', 1], ['ammo', 6], ['pills', 1], ['bandage', 1], ['fuel', 1], ['seeds', 2], ['cloth', 2]], worth: Partial<Record<ItemId, number>> = { can: 3, water: 2, plank: 1.2, scrap: 1.5, ammo: 0.5, pills: 5, bandage: 3, fuel: 4, seeds: 1.5, cloth: 1 }; c.deals = []; while (c.deals.length < 3) { const a = w.rng.pick(pool)[0], [b, n] = w.rng.pick(pool); if (a === b) continue; c.deals.push({ give: a, gn: Math.max(1, Math.round((worth[b]! * n * (1.15 - c.relation / 400)) / worth[a]!)), get: b, n }); } }
   const base = w.home !== null ? w.map.buildings[w.home] : w.stash;
   if (w.hour > 23 && c.raidDay !== w.day && base) {
@@ -91,6 +93,6 @@ export function meetCamp(w: World, s: Survivor) {
     { label: 'Give two food as a gift', run: () => { let n = 0; for (const q of w.adults) for (const i of ['can', 'snack', 'veg', 'raw', 'meal'] as ItemId[]) while (n < 2 && q.bag[i] > 0 && dist(q, s) < 20) { q.bag[i]--; n++; } if (n < 2) return 'You don\'t have two food with you.'; c.relation = clamp(c.relation + 18, -100); if (c.relation > 45) w.note('The Sawmill is your ally now. They may come when the nights are bad.', 'good', s); return 'That will be remembered.'; } },
     ...(r > 20 && w.map.containers.some((q) => q.lock && !w.keys.has(q.lock) && !q.searched) ? [{ label: 'Ask what they know about the area', run: () => { radio(w); return 'They tell you what they have heard.'; } }] : []),
     { label: 'Threaten them for supplies', tone: 'bad' as const, run: () => { c.relation -= 45; const n = w.adults.filter((q) => dist(q, s) < 16 && q.gun).length; if (n >= 3) { near.bag.can += 2; near.bag.ammo += 8; if (c.relation < -50) w.declareWar(); return 'They hand over some food and ammo, and will not forget it.'; } w.declareWar(); return 'They raise their guns.'; } },
-    { label: 'Goodbye', tone: 'main' as const, run: () => undefined }] });
+    { label: 'Goodbye', tone: 'main' as const, run: () => undefined }], own: true, t: 90, auto: () => 99 });
 }
 export { FREE, idx, atCamp, stashed, store, unstash };

@@ -32,7 +32,7 @@ export type Order =
   | { kind: 'move'; pos: Pt } | { kind: 'loot'; container: number } | { kind: 'search'; building: number } | { kind: 'attack'; unit: number }
   | { kind: 'drinkAt'; pos: Pt; dirty: boolean } | { kind: 'sleep'; pos: Pt | null } | { kind: 'revive'; unit: number }
   | { kind: 'board'; building: number } | { kind: 'craft'; recipe: RecipeId } | { kind: 'place' | 'throw'; item: ItemId; pos: Pt } | { kind: 'ring' } | { kind: 'carAlarm'; container: number } | { kind: 'fish'; pos: Pt } | { kind: 'hunt'; target: number }
-  | { kind: 'feedDog' } | { kind: 'cook' } | { kind: 'stow' } | { kind: 'enter' | 'refuel' | 'siphon' | 'fixCar'; target: number } | { kind: 'pump'; target: number } | { kind: 'construct'; target: number } | { kind: 'chop'; target: number } | { kind: 'repair'; building: number };
+  | { kind: 'feedDog' } | { kind: 'cook' } | { kind: 'stow' } | { kind: 'enter' | 'refuel' | 'siphon' | 'fixCar'; target: number } | { kind: 'pump'; target: number } | { kind: 'construct'; target: number } | { kind: 'chop'; target: number } | { kind: 'repair'; building: number; at?: Pt } | { kind: 'harvest'; target: number };
 
 export interface Survivor extends Body {
   kind: 'survivor'; faction: Faction; name: string; look: number; traits: Traits; tags: string[]; job: string;
@@ -44,7 +44,7 @@ export interface Survivor extends Body {
   stopT: number; refusedT: number; say: { text: string; t: number } | null; coughT: number; fleeT: number; kills: number;
   group: number; mood: 'friendly' | 'wary' | 'hostile'; met: boolean; stayT: number; cause: string;
   figure: Figure; morale: number; grief: number; skills: Record<SkillId, number>; role: Role; secret: 'thief' | 'ill' | 'past' | null; exposed: boolean; backstory: string[]; told: number; diary: string[];
-  partner: number | null; revenge: number | null; leg: { t: number; splint: boolean } | null; hook: boolean; child: boolean; noddedOff: boolean; mourn: { x: number; y: number; t: number; name: string } | null;
+  partner: number | null; revenge: number | null; leg: { t: number; splint: boolean } | null; hook: boolean; child: boolean; noddedOff: boolean; /** A job for the night chosen by the player. */ fixedRole: Role | null; mourn: { x: number; y: number; t: number; name: string } | null;
   thefts: number; sulkT: number; vehicle: number | null; post: Pt | null; spellT: number; sleptT: number;
 }
 export type VehicleKind = 'hatchback' | 'estate' | 'pickup' | 'van' | 'motorbike' | 'bicycle';
@@ -57,8 +57,8 @@ export interface Herd { id: number; x: number; y: number; path: Pt[]; size: numb
 export interface Sounder { x: number; y: number; t: number; delay: number; r: number; kind: 'alarm' | 'bell' | 'car'; beat: number }
 export interface Marker { x: number; y: number; label: string; t: number }
 export interface Choice2 { label: string; tone?: 'main' | 'bad'; run: () => string | void }
-/** A decision that stops the clock. Anything in the simulation may raise one. */
-export interface Prompt { title: string; text: string; unit?: number; kind?: 'evening' | 'report'; lines?: string[]; choices: Choice2[] }
+/** A decision the player may take before the group does. It never stops the clock. Anything in the simulation may raise one. */
+export interface Prompt { title: string; text: string; unit?: number; choices: Choice2[]; /** Seconds until the group settles it without the player. */ t?: number; auto?: () => number; /** Opened by the player, so it just closes. */ own?: boolean }
 export interface Camp { name: string; leader: string; building: number; relation: number; met: boolean; robbed: number; dealDay: number; deals: { give: ItemId; gn: number; get: ItemId; n: number }[]; raidDay: number; stores: Container[] }
 export type Unit = Survivor | Zombie;
 

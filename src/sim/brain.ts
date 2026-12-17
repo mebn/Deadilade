@@ -2,6 +2,7 @@ import { GUNS, MELEE, type ItemId } from './items';
 import { idx, type Container, type Pt } from './map';
 import { dist, type World } from './world';
 import { campThoughts, fromOrder2 } from './brain2';
+import { foodInStash, stashed } from './camp';
 import type { Action, ActionKind, Order, Survivor } from './types';
 
 /**
@@ -53,11 +54,13 @@ export function candidates(w: World, s: Survivor): Action[] {
     const weak = 1 - s.hp / s.max;
     let flee = (s.child ? 0.9 : 0) + s.danger * (1.15 - 0.65 * t.brave) + weak * s.danger * 0.6 + (s.panic ? 0.85 : 0);
     if (s.fleeT > 0) flee += 0.15;
+    // With a wall behind you, running on the spot is how people die: fight a way out instead.
+    const inside = w.map.inside[idx(s.x, s.y)] >= 0, cornered = near.d < 1.6 && w.arms(s) > 0 && !s.child && (inside || s.threats.filter((q) => q.d < 2.2).length > 2); if (cornered) flee -= 0.35;
     if (s.danger > 0.14) add('flee', flee, s.panic ? 'I have to get out!' : 'Too dangerous. Falling back!');
     const arm = MELEE[s.melee], reach = near.d < 1.8 ? 6 : 2.2 + t.brave * 4;
     if (near.d < reach && w.arms(s) > 0 && !s.child) {
       let m = 0.5 + 0.25 * t.brave + arm.rank * 0.05 - Math.max(0, crowd - 1) * 0.2 - weak * 0.3 - (s.panic ? 0.4 : 0);
-      if (near.d < 1.5) m += 0.3;
+      if (near.d < 1.5) m += 0.3; if (cornered) m += 0.45;
       // Somebody who runs slower than their hunter has nothing to lose by turning round.
       if (near.d < 1.2 && crowd > 2) m += 0.25;
       if (m > 0) add('melee', m, crowd > 1 ? 'I\'ll hold them off!' : 'I\'ve got this one.', { unit: near.id });
@@ -71,9 +74,9 @@ export function candidates(w: World, s: Survivor): Action[] {
 
   // --- wounds ---
   const bite = s.bite;
-  if (s.bleed > 0.15) add('bandage', (bag.bandage ? 0.82 : 0.66) + Math.min(0.35, s.bleed * 0.12) - s.danger * 0.5, bag.bandage ? 'I\'m bleeding. Patching it up.' : 'Tearing up my shirt to stop the blood.');
+  if (s.bleed > 0.15) add('bandage', (bag.bandage ? 0.82 : 0.66) + Math.min(0.35, s.bleed * 0.12) - s.danger * 0.5 - (near && near.d < 3.5 ? 0.7 : 0), bag.bandage ? 'I\'m bleeding. Patching it up.' : 'Tearing up my shirt to stop the blood.');
   if (bite && s.faction !== 'zombie') {
-    const onArm = bite.part.endsWith('arm'), scared = s.danger > 0.35 ? 0.5 : 0, rush = bite.infection / 140;
+    const onArm = bite.part.endsWith('arm'), scared = near && near.d < 6 ? 1 : s.danger > 0.35 ? 0.5 : 0, rush = bite.infection / 140;
     if (!s.knowsBites) { if (!bite.plan) add('denyBite', 0.9, 'Just a bite. I\'ve had worse.'); }
     else {
       if (onArm && bite.infection < 60 && s.stopT <= 0) {
@@ -104,12 +107,12 @@ export function candidates(w: World, s: Survivor): Action[] {
     else if (s.water < 42) {
       const well = w.map.well, bank = w.map.riverBanks.reduce<Pt | null>((b, p) => !b || dist(p, s) < dist(b, s) ? p : b, null), dw = dist(well, s), db = bank ? dist(bank, s) : 999;
       // The river is closer but dirty, so only the desperate or careless choose it over the well.
-      const river = bank && db + 45 < dw; add('drinkAt', low(s.water) * 1.15, river ? 'The river will have to do.' : 'I\'m going to the well for water.', { pos: river ? bank! : well, dirty: !!river });
+      const river = bank && db + 45 < dw; add('drinkAt', low(s.water) * 1.15 + (s.water < 12 ? 0.35 : w.hour > 15 && w.hour < 19 && s.water < 70 && s.danger < 0.1 ? 0.22 : 0), river ? 'The river will have to do.' : 'I\'m going to the well for water.', { pos: river ? bank! : well, dirty: !!river });
     }
   }
   if (s.ill && s.ill.sev > 25 && bag.pills && !s.ill.treated) add('pills', 0.6 + s.ill.sev / 300, 'I\'m burning up. Taking something for it.', { item: 'pills' });
   if (s.asleep ? s.rest < 98 : s.rest < 32) {
-    if (s.danger < 0.2) add('sleep', s.asleep ? Math.max(0.55, low(s.rest)) : s.rest < 4 ? 1.3 : low(s.rest) * 1.05, s.rest < 4 ? 'I can\'t... keep my eyes open...' : 'I have to lie down.', { pos: bed(w, s) ?? undefined });
+    if (s.danger < 0.2) add('sleep', s.asleep ? Math.max(0.55, low(s.rest)) : s.rest < 4 && s.water > 8 ? 1.3 : low(s.rest) * 1.05, s.rest < 4 ? 'I can\'t... keep my eyes open...' : 'I have to lie down.', { pos: bed(w, s) ?? undefined });
   }
   if (calm) for (const m of mates) {
     if (m.downed || dist(m, s) > 12 || (s.bonds[m.id] ?? 0) < -20) continue;
@@ -126,8 +129,8 @@ export function candidates(w: World, s: Survivor): Action[] {
   // --- what I would like ---
   if (calm && !o) {
     const hungry = s.food < 40 && !bag.can && !bag.snack, dry = s.water < 40 && !bag.water, need = hungry || dry;
-    const homeward = s.faction === 'squad' && w.stash && w.night, k = homeward && !need ? null : nearestLoot(w, s, s.faction === 'squad' ? (need ? 60 : 13) : 70);
-    if (k && s.faction !== 'camp' && !s.child) add('loot', need ? 0.42 + 0.3 * low(Math.min(s.food, s.water)) : 0.12 + 0.14 * t.greed + (s.faction === 'squad' ? 0 : 0.1), hungry ? 'I\'m hungry. There must be food somewhere.' : dry ? 'We need water. I\'ll look around.' : 'Might be something useful in here.', { container: k.id });
+    const homeward = s.faction === 'squad' && w.stash && w.night, short = s.faction === 'squad' && w.initiative && w.home !== null && s.hp > 60 && s.rest > 45 && dist(w.map.buildings[w.home], s) < 45 && (stashed(w, 'plank') < 6 || foodInStash(w) < w.squad.length * 2), k = homeward && !need ? null : nearestLoot(w, s, s.faction === 'squad' ? (need ? 60 : short ? 40 : 13) : 70);
+    if (k && s.faction !== 'camp' && !s.child && (need || s.hp > 55 || s.faction !== 'squad' || w.home === null)) add('loot', need ? 0.42 + 0.3 * low(Math.min(s.food, s.water)) : 0.12 + 0.14 * t.greed + (s.faction === 'squad' ? 0 : 0.1), hungry ? 'I\'m hungry. There must be food somewhere.' : dry ? 'We need water. I\'ll look around.' : 'Might be something useful in here.', { container: k.id });
     if (s.faction === 'squad' && mates.length) { const c = mates.reduce((b, m) => dist(m, s) < dist(b, s) ? m : b); if (dist(c, s) > 16 && s.holdT <= 0) add('regroup', 0.16 + (1 - t.brave) * 0.1, 'I don\'t like being out here alone.', { unit: c.id }); }
     if (s.faction === 'squad' && s.trust < 12 && !s.child) add('leave', 0.5, 'I\'m done taking orders from you.');
   }

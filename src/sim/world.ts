@@ -3,6 +3,7 @@ import { Pathfinder, sightLine } from './path';
 import { Rng } from './rng';
 import { CAPACITY, GUNS, ITEMS, ITEM_IDS, MATERIALS, MELEE, SKILLS, bagWeight, emptyBag, isGun, isMelee, lootName, type ItemId, type SkillId, type Stack } from './items';
 import { bed, think } from './brain';
+import { fateTick, outfit } from './fate';
 import { act } from './act';
 import type { Animal, Camp, Figure, Fx, Herd, Illness, Limb, LogLine, Marker, Order, Prompt, Sounder, Struct, Survivor, Traits, Unit, Vehicle, Weather, ZType, Zombie } from './types';
 import { campTick, makeHome } from './camp';
@@ -23,7 +24,7 @@ export const dist = (a: Pt, b: Pt) => Math.hypot(a.x - b.x, a.y - b.y);
 const clamp = (v: number, a = 0, b = 100) => Math.max(a, Math.min(b, v));
 
 export type Choice = 'recruit' | 'gift' | 'rob' | 'attack' | 'ignore';
-export interface Encounter { unit: number; text: string }
+export interface Encounter { unit: number; text: string; t?: number }
 
 export class World {
   map: GameMap; rng: Rng; path: Pathfinder;
@@ -32,7 +33,7 @@ export class World {
   byId = new Map<number, Unit>();
   visible = new Set<number>();
   fx: Fx[] = []; log: LogLine[] = []; alerts: { unit: number; text: string }[] = []; encounters: Encounter[] = [];
-  holdFire = false; over = false; kills = 0;
+  holdFire = false; /** Nobody is left. The valley carries on, and after a while somebody else arrives. */ over = false; emptyT = 0; generation = 1; kills = 0;
   home: number | null = null; homeLit = false; stash: Container | null = null; structs: Struct[] = []; vehicles: Vehicle[] = []; pumps: { x: number; y: number; litres: number }[] = []; animals: Animal[] = [];
   weather: Weather = { kind: 'clear', t: DAY * 0.5 }; herds: Herd[] = []; sounders: Sounder[] = []; flames: { x: number; y: number; r: number; t: number }[] = []; burning: { building: number; t: number } | null = null; burnt = new Set<number>();
   camp: Camp | null = null; keys = new Set<string>(); prompts: Prompt[] = []; markers: Marker[] = []; leader: number | null = null; nights: string[] = []; nightKills = 0; eveningDay = 0; dawnDay = 1; voteT = DAY * 1.5; eventT = DAY * 0.3; /** May people start useful projects around home by themselves? */ initiative = true; unreachable = new Set<string>(); projectT = 20; herdT = DAY * 0.35; rebuilt = 0;
@@ -47,11 +48,7 @@ export class World {
     const n = opts.squad ?? 3;
     for (let i = 0; i < n; i++) {
       const s = this.addSurvivor(this.map.spawn.x + Math.cos(i * 2.1) * 1.4, this.map.spawn.y + Math.sin(i * 2.1) * 1.2, 'squad');
-      s.trust = this.rng.range(50, 70); s.knowsBites = i !== 2;
-      s.bag.can = 1; s.bag.water = 1; s.bag.bandage = i === 1 ? 2 : 0;
-      if (i === 0) { s.melee = 'knife'; s.gun = 'pistol'; s.bag.ammo = 10; }
-      if (i === 1) s.melee = 'bat';
-      if (i === 2) s.melee = 'knife';
+      outfit(this, s, i);
       for (const o of this.survivors) if (o !== s) { const b = this.rng.range(10, 50); o.bonds[s.id] = b; s.bonds[o.id] = b; }
     }
     for (let i = 0; i < (opts.zombies ?? 55); i++) { const p = this.randomSpot(26, this.rng.chance(0.3)); if (p) this.addZombie(p.x, p.y); }
@@ -71,12 +68,12 @@ export class World {
   /** Practice makes better. */
   train(s: Survivor, k: SkillId, n = 1) { const a = this.level(s, k); s.skills[k] += n; if (this.level(s, k) > a && s.faction === 'squad') this.note(`${s.name} is getting better at ${SKILLS[k].toLowerCase()}.`, 'good', s); }
   tell(s: Survivor, text: string) { s.diary.push(`Day ${this.day}: ${text}`); if (s.diary.length > 40) s.diary.splice(1, 1); }
-  ask(p: Prompt) { this.prompts.push(p); }
+  ask(p: Prompt) { this.prompts.push({ ...p, t: p.t ?? 25 }); }
   answer(i: number): string { const p = this.prompts.shift(); return p?.choices[i]?.run() ?? ''; }
   mark(x: number, y: number, label: string, t = DAY) { this.markers.push({ x, y, label, t }); }
   survivor(id: number | undefined) { const u = id === undefined ? undefined : this.byId.get(id); return u?.kind === 'survivor' && !u.dead ? u : undefined; }
 
-  note(text: string, tone: LogLine['tone'], at?: Pt) { this.log.push({ time: this.time, text, tone, at: at && { x: at.x, y: at.y } }); if (this.log.length > 200) this.log.shift(); }
+  note(text: string, tone: LogLine['tone'], at?: Pt) { this.log.push({ time: this.time, text, tone, at: at && { x: at.x, y: at.y } }); if (this.log.length > 2500) this.log.shift(); }
   say(s: Survivor, text: string, t = 3.2) { s.say = { text, t }; }
   alert(s: Survivor, text: string) { if (s.faction === 'squad') this.alerts.push({ unit: s.id, text }); }
 
@@ -102,7 +99,7 @@ export class World {
       bag: emptyBag(), melee: 'fists', gun: null, downed: 0, asleep: false, orders: [], holdT: 0, action: null, thoughts: [], thinkT: r.next() * 0.4,
       threats: [], danger: 0, bonds: {}, request: null, stopT: 0, refusedT: 0, say: null, coughT: r.range(8, 16), fleeT: 0, kills: 0, group: this.nextId, mood: 'friendly', met: false, stayT: DAY * r.range(0.7, 1.4), cause: 'wounds',
       figure, morale: r.range(50, 70), grief: 0, skills: { medic: 0, build: 0, shoot: 0, fight: 0, scavenge: 0, cook: 0 }, role: 'free', secret: this.lively && r.chance(0.35) ? r.pick(['thief', 'ill', 'past'] as const) : null, exposed: false, backstory: [], told: 0, diary: [],
-      partner: null, revenge: null, leg: null, hook: false, child: figure === 'kid', noddedOff: false, mourn: null, thefts: 0, sulkT: 0, vehicle: null, post: null, spellT: DAY * r.range(0.6, 1.2), sleptT: 0,
+      partner: null, revenge: null, leg: null, hook: false, child: figure === 'kid', noddedOff: false, fixedRole: null, mourn: null, thefts: 0, sulkT: 0, vehicle: null, post: null, spellT: DAY * r.range(0.6, 1.2), sleptT: 0,
     };
     const trade = ({ nurse: 'medic', carpenter: 'build', electrician: 'build', hunter: 'shoot', 'ex-soldier': 'shoot', baker: 'cook', farmer: 'cook', 'bus driver': 'scavenge', student: 'scavenge' } as Record<string, SkillId>)[s.job] ?? r.pick(['scavenge', 'fight', 'cook'] as const);
     if (figure !== 'kid') s.skills[trade] = 18; s.backstory = backstory(r, s);
@@ -127,7 +124,7 @@ export class World {
   }
   spawnStrangers(at?: Pt): Survivor[] {
     const p = at ?? this.edgeSpot(22); if (!p) return [];
-    const r = this.rng, roll = r.next(), mood: Survivor['mood'] = roll < 0.45 ? 'friendly' : roll < 0.78 ? 'wary' : 'hostile', group = this.nextId, out: Survivor[] = [];
+    const r = this.rng, roll = r.next(), few = this.adults.length < 4 ? 0.12 : 0, mood: Survivor['mood'] = roll < 0.45 + few ? 'friendly' : roll < 0.78 + few ? 'wary' : 'hostile', group = this.nextId, out: Survivor[] = [];
     for (let i = 0, n = r.chance(0.3) ? 2 : 1; i < n; i++) {
       const s = this.addSurvivor(p.x, p.y, 'stranger', mood === 'hostile' ? { kind: r.range(0, 0.25), brave: r.range(0.5, 0.95) } : {});
       s.group = group; s.mood = mood; s.food = r.range(35, 75); s.water = r.range(35, 75); s.melee = r.pick(['fists', 'knife', 'bat', 'knife', 'axe'] as const);
@@ -239,7 +236,7 @@ export class World {
   bite(s: Survivor) {
     if (s.bite) { s.bite.infection += 8; return; }
     const r = this.rng.next();
-    let part: Limb = r < 0.34 ? 'left arm' : r < 0.68 ? 'right arm' : r < 0.84 ? 'leg' : 'torso';
+    let part: Limb = r < 0.4 ? 'left arm' : r < 0.8 ? 'right arm' : r < 0.92 ? 'leg' : 'torso';
     if (part === 'left arm' && s.lost.left || part === 'right arm' && s.lost.right) part = 'torso';
     s.bite = { part, infection: 2, plan: null, known: false }; s.fear = clamp(s.fear + 25); s.bleed = Math.max(s.bleed, 1); s.thinkT = 0;
     this.say(s, 'It bit me!');
@@ -277,7 +274,7 @@ export class World {
       if (s.faction === 'squad') o.trust = clamp(o.trust - 4);
     }
     if (turn || s.bite || this.rng.chance(0.6)) { const z = this.addZombie(s.x, s.y, s); z.stagger = turn ? 1.5 : 7; z.hp = z.max = 75; s.deadT = 999; }
-    if (s.faction === 'squad' && !this.adults.length) { this.over = true; this.note('Nobody is left. The grass grows over the tracks.', 'grim'); }
+    if (s.faction === 'squad' && !this.adults.length) { this.note('Nobody is left. The grass grows over the tracks.', 'grim'); this.abandon(); }
   }
 
   // ---------- items ----------
@@ -374,7 +371,7 @@ export class World {
     if (o.kind === 'hunt') return this.animals.find((a) => a.id === o.target) ?? null; if (o.kind === 'feedDog') return this.dog ?? null; if (o.kind === 'craft' || o.kind === 'cook' || o.kind === 'stow') return null;
     if (o.kind === 'enter' || o.kind === 'refuel' || o.kind === 'siphon' || o.kind === 'fixCar') return this.vehicles.find((v) => v.id === o.target) ?? null; if (o.kind === 'pump') return this.pumps[o.target] ?? null; if (o.kind === 'construct') return this.structs.find((t) => t.id === o.target) ?? null;
     if (o.kind === 'loot') return this.map.containers[o.container]; if (o.kind === 'search') return this.map.buildings[o.building];
-    if (o.kind === 'chop') return this.map.solids[o.target] ?? null; if (o.kind === 'repair') return this.map.buildings[o.building];
+    if (o.kind === 'chop') return this.map.solids[o.target] ?? null; if (o.kind === 'repair') return o.at ?? this.map.buildings[o.building]; if (o.kind === 'harvest') return this.structs.find((t) => t.id === o.target) ?? null;
     return o.kind === 'attack' || o.kind === 'revive' ? this.byId.get(o.unit) ?? null : null;
   }
   get dog() { return this.animals.find((a) => a.species === 'dog' && !a.dead); }
@@ -392,7 +389,7 @@ export class World {
     const group = this.survivors.filter((o) => o.group === s.group && o.faction !== 'squad' && !o.dead), squad = this.squad, near = [...squad].sort((a, b) => dist(a, s) - dist(b, s))[0];
     const turnHostile = () => { for (const g of group) { g.faction = 'hostile'; g.action = null; g.thinkT = 0; } };
     const judge = (n: number) => { for (const q of squad) if (q.traits.kind > 0.5) { q.trust = clamp(q.trust - n * q.traits.kind); this.say(q, 'They didn\'t deserve that.', 4); } };
-    for (const g of group) g.met = true;
+    for (const g of group) g.met = true; this.encounters = this.encounters.filter((e) => !group.some((g) => g.id === e.unit));
     if (c === 'gift') {
       const giver = squad.filter((q) => q.bag.can + q.bag.snack + q.bag.water > 0 && dist(q, s) < 15).sort((a, b) => dist(a, s) - dist(b, s))[0];
       if (!giver) return 'Nobody nearby has food or water to give.';
@@ -427,7 +424,7 @@ export class World {
   tick() {
     const dt = TICK; this.time += dt; this.tickN++; this.searches = 0;
     if (this.day !== this.lastDay) { this.lastDay = this.day; this.note(`Day ${this.day}. ${this.squad.length} still standing.`, 'info'); for (const s of this.squad) s.trust = clamp(s.trust + 3); }
-    this.projectT -= dt; this.spawns(dt); campTick(this, dt); if (this.lively) { socialTick(this, dt); eventTick(this, dt); } animalTick(this, dt); vehicleTick(this, dt);
+    fateTick(this, dt); this.projectT -= dt; this.spawns(dt); campTick(this, dt); if (this.lively) { socialTick(this, dt); eventTick(this, dt); } animalTick(this, dt); vehicleTick(this, dt);
     for (const u of this.survivors) { u.px = u.x; u.py = u.y; u.moving = 0; }
     for (const u of this.zombies) { u.px = u.x; u.py = u.y; u.moving = 0; }
     for (const s of [...this.survivors]) if (!s.dead) this.live(s, dt);
@@ -449,7 +446,7 @@ export class World {
     s.rest = clamp(s.rest + (s.asleep ? (this.bedNear(s) ? 0.95 : 0.7) : -(100 / (DAY * 1.3)) * (s.moving > 3.6 ? 2 : 1)) * dt);
     if (s.food <= 0) { s.hp -= 0.3 * dt; s.cause = 'starved'; } if (s.water <= 0) { s.hp -= 0.5 * dt; s.cause = 'died of thirst'; }
     if (s.bleed > 0) { s.hp -= s.bleed * 0.6 * dt; s.bleed = Math.max(0, s.bleed - 0.012 * dt); if (s.bleed > 0.5) s.cause = s.cause.startsWith('killed') || s.cause.startsWith('bled') ? s.cause : 'bled out'; if (this.rng.chance(dt * 0.5)) this.fx.push({ type: 'blood', x: s.x, y: s.y, n: 1 }); }
-    if (!s.downed && s.bleed <= 0 && s.food > 35 && s.water > 35 && (!s.ill || s.ill.sev < 40)) s.hp = Math.min(s.max, s.hp + (s.asleep ? 0.3 : 0.12) * dt);
+    if (!s.downed && s.bleed <= 0 && s.food > 35 && s.water > 35 && (!s.ill || s.ill.sev < 40)) s.hp = Math.min(s.max, s.hp + (s.asleep ? 0.3 : 0.12) * (this.home !== null && this.map.inside[idx(s.x, s.y)] === this.home ? 2 : 1) * dt);
     if (s.ill) {
       const care = s.food > 50 && s.water > 50 && s.rest > 45;
       s.ill.sev += (s.ill.treated ? -0.8 : care ? -0.1 : 0.14) * dt;
@@ -496,7 +493,7 @@ export class World {
       for (const s of this.survivors) { if (s.dead || s.child || (s.faction === 'camp' && dist(z, s) > 4)) continue; const d = dist(z, s) * (s.asleep ? 1.8 : s.moving > 3.6 ? 0.8 : 1) + (s.downed ? 2 : 0); if (d < bd && (d < 1.3 || sightLine(this.map, z.x, z.y, s.x, s.y))) { bd = d; best = s; } }
       if (best && z.type === 'crawler' && z.state !== 'chase' && bd > 3.6) best = null;
       if (best) { if (z.state !== 'chase' && z.type === 'crawler') { this.say(best, 'In the grass!!'); z.stagger = 0.2; }
-        if (z.type === 'screamer' && this.time > z.screamT) { z.screamT = this.time + 9; z.swing = 1; z.stagger = 1.2; this.noise(z.x, z.y, 38); if (best.faction === 'squad') { best.fear = clamp(best.fear + 8); this.note('A screamer is calling the others!', 'bad', z); } }
+        if (z.type === 'screamer' && this.time > z.screamT) { z.screamT = this.time + 9; z.swing = 1; z.stagger = 1.2; this.noise(z.x, z.y, 38); if (best.faction === 'squad') { best.fear = clamp(best.fear + 8); if (!this.log.slice(-8).some((l) => l.text.startsWith('A screamer') && this.time - l.time < 60)) this.note('A screamer is calling the others!', 'bad', z); } }
         if (z.state !== 'chase' && this.rng.chance(0.25)) this.noise(z.x, z.y, 5.5); z.state = 'chase'; z.target = best.id; z.interest = { x: best.x, y: best.y }; }
       else if (z.state === 'chase') { z.state = 'search'; z.path = null; }
     }
@@ -508,7 +505,7 @@ export class World {
         z.dir = Math.atan2(t.y - z.y, t.x - z.x);
         if (z.cd <= 0) {
           z.cd = 1.25; z.swing = 0.35;
-          if (this.rng.chance(0.55)) { this.hurt(t, this.rng.range(5, 10) * (z.type === 'brute' ? 2.2 : 1), z); if (!t.leg && !t.downed && this.rng.chance(z.type === 'brute' ? 0.15 : z.type === 'crawler' ? 0.12 : 0.02)) this.breakLeg(t); if (!t.downed) { if (this.rng.chance(0.13)) this.bite(t); else if (this.rng.chance(0.3)) t.bleed = Math.max(t.bleed, 1); } }
+          if (this.rng.chance(0.55)) { this.hurt(t, this.rng.range(5, 10) * (z.type === 'brute' ? 2.2 : 1), z); if (!t.leg && !t.downed && this.rng.chance(z.type === 'brute' ? 0.15 : z.type === 'crawler' ? 0.12 : 0.02)) this.breakLeg(t); if (!t.downed) { if (this.rng.chance(0.06)) this.bite(t); else if (this.rng.chance(0.3)) t.bleed = Math.max(t.bleed, 1); } }
         }
         return;
       }
@@ -565,14 +562,17 @@ export class World {
     if ((this.spawnT -= dt) <= 0) {
       this.spawnT = this.rng.range(5, 11) * (this.dark > 0.5 ? 0.6 : 1);
       const alive = this.zombies.reduce((n, z) => n + (z.dead ? 0 : 1), 0);
-      if (alive < Math.min(150, 48 + this.day * 9 + this.dark * 22)) { const p = this.edgeSpot(25); if (p) { const z = this.addZombie(p.x, p.y), b = this.rng.pick(this.map.buildings); z.state = 'search'; z.interest = { x: b.x + this.rng.range(-12, 12), y: b.y + this.rng.range(-12, 12) }; } }
+      if (alive < 48 + Math.min(4, this.day) * 4 + this.dark * 12) { const p = this.edgeSpot(25); if (p) { const z = this.addZombie(p.x, p.y), b = this.rng.pick(this.map.buildings); z.state = 'search'; z.interest = { x: b.x + this.rng.range(-12, 12), y: b.y + this.rng.range(-12, 12) }; } }
     }
     if (this.hour > 22.3 && this.hordeDay !== this.day) {
-      this.hordeDay = this.day; const p = this.edgeSpot(35), t = this.squad[0];
-      if (p && t) { for (let i = 0; i < 5 + this.day * 4; i++) { const q = this.path.nearestFree(p.x + this.rng.range(-5, 5), p.y + this.rng.range(-5, 5)) ?? p, z = this.addZombie(q.x, q.y); z.state = 'search'; z.interest = { x: t.x + this.rng.range(-9, 9), y: t.y + this.rng.range(-9, 9) }; z.pathT = this.rng.range(0, 3); } this.note('Moaning on the wind. A horde is moving in the dark.', 'bad'); }
+      // Early nights always bring one. Later they come in waves, sized to the group rather than growing for ever.
+      this.hordeDay = this.day; if (this.day > 3 && this.rng.chance(0.68)) return; const size = Math.min(5 + this.day * 4, 4 + this.adults.length * 2); const p = this.edgeSpot(35), t = this.squad[0];
+      if (p && t) { for (let i = 0; i < size; i++) { const q = this.path.nearestFree(p.x + this.rng.range(-5, 5), p.y + this.rng.range(-5, 5)) ?? p, z = this.addZombie(q.x, q.y); z.state = 'search'; z.interest = { x: t.x + this.rng.range(-9, 9), y: t.y + this.rng.range(-9, 9) }; z.pathT = this.rng.range(0, 3); } this.note('Moaning on the wind. A horde is moving in the dark.', 'bad'); }
     }
-    if ((this.strangerT -= dt) <= 0) { this.strangerT = this.rng.range(130, 300); if (this.survivors.filter((s) => s.faction !== 'squad' && !s.dead).length < 4) this.spawnStrangers(); }
+    if ((this.strangerT -= dt) <= 0) { this.strangerT = this.rng.range(130, 300) * (this.adults.length < 5 ? 0.6 : 1); if (this.survivors.filter((s) => s.faction !== 'squad' && !s.dead).length < 4) this.spawnStrangers(); }
   }
   meet(s: Survivor) { meetCamp(this, s); }
-  remove(s: Survivor) { this.survivors = this.survivors.filter((o) => o !== s); this.byId.delete(s.id); if (s.faction === 'squad' && !this.adults.length) this.over = true; }
+  remove(s: Survivor) { this.survivors = this.survivors.filter((o) => o !== s); this.byId.delete(s.id); if (s.faction === 'squad' && !this.adults.length) this.abandon(); }
+  /** Children left alone are taken in at the Sawmill. */
+  abandon() { if (this.over) return; this.over = true; this.emptyT = DAY * this.rng.range(0.4, 0.9); for (const k of this.squad) if (k.child) { this.survivors = this.survivors.filter((o) => o !== k); this.byId.delete(k.id); this.note(`Someone from the Sawmill came for ${k.name}.`, 'info'); } }
 }

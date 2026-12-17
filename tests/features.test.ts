@@ -25,8 +25,8 @@ describe('camp', () => {
   });
   it('evening roles, cooking, night sleep and the dawn report', () => {
     const w = new World(5, { zombies: 1, squad: 3 }); w.zombies = []; w.animals = []; w.herdT = w.eventT = w.spawnT = w.strangerT = 1e9; w.hordeDay = 1; w.camp = null; for (const s of w.squad) { at(s, w.map.buildings[4].x, w.map.buildings[4].y, w); s.secret = null; s.rest = 60; s.traits.brave = 0.6; }
-    w.setHome(4); store(w, 'raw', 3); w.time = DAY * (17.9 / 24); run(w, 10, () => w.prompts.length > 0); expect(w.prompts[0].kind).toBe('evening'); expect(w.squad.some((s) => s.role === 'watch')).toBe(true); expect(w.squad.some((s) => s.role === 'cook')).toBe(true); w.answer(0);
-    let slept = 0; run(w, 262, () => { slept = Math.max(slept, w.squad.filter((s) => s.asleep).length); return w.prompts.length > 0; }); expect(slept).toBeGreaterThan(0); expect(stashed(w, 'meal') + w.squad.reduce((n, s) => n + s.bag.meal + (s.morale > 70 ? 1 : 0), 0)).toBeGreaterThan(0); expect(w.prompts[0]?.kind).toBe('report');
+    w.setHome(4); store(w, 'raw', 3); w.time = DAY * (17.9 / 24); run(w, 10); expect(w.squad.some((s) => s.role === 'watch')).toBe(true); expect(w.squad.some((s) => s.role === 'cook')).toBe(true); 
+    let slept = 0; run(w, 262, () => { slept = Math.max(slept, w.squad.filter((s) => s.asleep).length); }); expect(w.prompts).toHaveLength(0); expect(slept).toBeGreaterThan(0); expect(stashed(w, 'meal') + w.squad.reduce((n, s) => n + s.bag.meal + (s.morale > 70 ? 1 : 0), 0)).toBeGreaterThan(0); expect(w.log.some((l) => l.text.startsWith('Dawn.'))).toBe(true);
   });
   it('crafts from shared supplies', () => { const w = home(); const s = w.squad[0]; store(w, 'cloth', 4); w.order([s.id], { kind: 'craft', recipe: 'bandage' }); run(w, 10); expect(s.bag.bandage).toBeGreaterThan(0); });
 });
@@ -44,7 +44,7 @@ describe('building and breaking', () => {
     store(w, 'plank', 5); run(w, 60, () => wall.hp >= wall.max * 0.95); expect(wall.hp).toBeGreaterThan(0); expect(w.map.grid[wall.cells[1]]).not.toBe(FREE);
   });
   it('people chop wood and start projects on their own, unless told not to', () => {
-    const go = (on: boolean) => { const w = home(); const s = w.squad[0]; w.initiative = on; s.melee = 'axe'; s.skills.build = 40; s.holdT = 0; store(w, 'plank', 3); store(w, 'cloth', 2); for (const c of w.map.containers) c.searched = true; run(w, 150); return w.structs.length + w.map.solids.filter((q) => isTree(q) && q.hp <= 0).length; };
+    const go = (on: boolean) => { const w = home(); const s = w.squad[0]; w.initiative = on; s.melee = 'axe'; s.skills.build = 40; s.holdT = 0; store(w, 'plank', 3); store(w, 'cloth', 2); store(w, 'can', 9); for (const c of w.map.containers) c.searched = true; run(w, 150); return w.structs.length + w.map.solids.filter((q) => isTree(q) && q.hp <= 0).length; };
     expect(go(true)).toBeGreaterThan(0); expect(go(false)).toBe(0);
   });
 });

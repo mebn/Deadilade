@@ -1,5 +1,6 @@
 import { CELL, DOOR, FREE, WINDOW, idx, type Container, type Pt } from './map';
 import { FOODS, ITEMS, ITEM_IDS, RECIPES, emptyBag, type Bag, type ItemId, type RecipeId } from './items';
+import { renew, settle } from './fate';
 import { DAY, dist, type World } from './world';
 import type { BuildId, Role, Struct, Survivor } from './types';
 
@@ -27,7 +28,7 @@ export const has = (w: World, s: Survivor, need: Partial<Record<ItemId, number>>
 export function unstash(w: World, i: ItemId, n: number) { let got = 0; for (const k of w.stash?.items ?? []) if (k.id === i) { const t = Math.min(k.n, n - got); k.n -= t; got += t; } if (w.stash) w.stash.items = w.stash.items.filter((k) => k.n > 0); return got; }
 export function store(w: World, i: ItemId, n: number) { if (!w.stash || n <= 0) return; const k = w.stash.items.find((q) => q.id === i); if (k) k.n += n; else w.stash.items.push({ id: i, n }); }
 export function spend(w: World, s: Survivor, need: Partial<Record<ItemId, number>>) { for (const [i, n] of Object.entries(need) as [ItemId, number][]) { const own = Math.min(n, s.bag[i]); s.bag[i] -= own; if (n > own) unstash(w, i, n - own); } }
-export const priceOf = (need: Partial<Record<ItemId, number>>) => (Object.entries(need) as [ItemId, number][]).map(([i, n]) => `${n} ${ITEMS[i].name.toLowerCase()}`).join(', ');
+export const priceOf = (need: Partial<Record<ItemId, number>>) => (Object.entries(need) as [ItemId, number][]).map(([i, n]) => `${n} ${(n === 1 ? ITEMS[i].name.replace(/s$/, "") : ITEMS[i].name).toLowerCase()}`).join(', ');
 export const foodInStash = (w: World) => FOODS.reduce((n, i) => n + stashed(w, i), 0);
 
 function newStash(w: World, at: Pt, label: string, building: number): Container {
@@ -112,19 +113,18 @@ export function campTick(w: World, dt: number) {
   if (w.hour >= 18 && w.eveningDay < w.day) { w.eveningDay = w.day; w.nightKills = 0; w.nights = []; for (const s of w.squad) { s.noddedOff = false; s.sleptT = 0; } evening(w); }
   if (w.hour >= 6 && w.hour < 12 && w.dawnDay < w.day) { w.dawnDay = w.day; dawn(w); }
 }
+/** People share out the night's work themselves, around whatever the player has fixed. */
 function evening(w: World) {
-  if (!w.stash) { w.note('Evening. It would be good to have somewhere to spend the night: click a house and make it home.', 'bad'); return; }
-  const a = w.adults, best = (f: (s: Survivor) => number) => [...a].sort((x, y) => f(y) - f(x))[0];
-  for (const s of a) s.role = 'rest'; const guard = best((s) => s.rest + (s.gun ? 25 : 0) + s.traits.loyal * 20 - (s.leg ? 40 : 0)); if (guard && a.length > 1) guard.role = 'watch';
-  const others = a.filter((s) => s !== guard).sort((x, y) => y.skills.cook - x.skills.cook); if (others[0] && ingredients(w, others[0]).length) others[0].role = 'cook'; const b = others.filter((s) => s.role === 'rest').sort((x, y) => y.skills.build - x.skills.build)[0]; if (b && stashed(w, 'plank') > 0) b.role = 'build';
-  w.ask({ kind: 'evening', title: `Evening of day ${w.day}`, text: 'The light is going. Decide who does what tonight.', choices: [{ label: 'Head home for the night', tone: 'main', run: () => { for (const s of w.squad) { s.orders = []; s.holdT = 0; s.thinkT = 0; } } }, { label: 'Stay out', run: () => { for (const s of w.squad) s.holdT = 60; } }] });
+  if (!w.stash && w.initiative) settle(w); if (!w.stash) return;
+  const a = w.adults.filter((s) => !s.fixedRole), best = (f: (s: Survivor) => number) => [...a].sort((x, y) => f(y) - f(x))[0], taken = (r: Role) => w.adults.some((s) => s.fixedRole === r); for (const s of w.adults) s.role = s.fixedRole ?? 'rest';
+  const guard = best((s) => s.rest + (s.gun ? 25 : 0) + s.traits.loyal * 20 - (s.leg ? 40 : 0)); if (guard && w.adults.length > 1 && !taken('watch')) guard.role = 'watch';
+  const others = a.filter((s) => s.role === 'rest').sort((x, y) => y.skills.cook - x.skills.cook); if (others[0] && !taken('cook') && ingredients(w, others[0]).length) others[0].role = 'cook'; const b = others.filter((s) => s.role === 'rest').sort((x, y) => y.skills.build - x.skills.build)[0]; if (b && !taken('build') && stashed(w, 'plank') > 0) b.role = 'build';
 }
+/** The night in one line, for the log. */
 function dawn(w: World) {
-  const lines: string[] = [], squad = w.squad, slept = squad.filter((s) => s.sleptT > 60).map((s) => s.name), nod = squad.filter((s) => s.noddedOff);
-  if (slept.length) lines.push(`Slept: ${slept.join(', ')}.`); const tired = squad.filter((s) => s.rest < 30).map((s) => s.name); if (tired.length) lines.push(`Worn out: ${tired.join(', ')}.`);
-  for (const s of nod) lines.push(`${s.name} fell asleep on watch.`); if (w.nightKills) lines.push(`${w.nightKills} of the dead were put down.`); lines.push(...[...new Set(w.nights)].slice(0, 6));
-  lines.push(w.stash ? `In the supplies: ${foodInStash(w)} food, ${stashed(w, 'water')} water, ${stashed(w, 'plank')} planks.` : 'You have no home and no shared supplies.');
-  for (const s of squad) s.role = 'free'; w.ask({ kind: 'report', title: `Dawn of day ${w.day}`, text: w.nightKills > 6 ? 'It was a bad night. You are still here.' : nod.length ? 'You were lucky.' : 'The birds are back.', lines, choices: [{ label: 'Start the day', tone: 'main', run: () => undefined }] });
+  renew(w); const squad = w.squad; for (const s of squad) s.role = s.fixedRole ?? 'free'; if (!squad.length) return;
+  const nod = squad.filter((s) => s.noddedOff).map((s) => `${s.name} fell asleep on watch.`), dead = w.nightKills ? [`${w.nightKills} of the dead were put down in the night.`] : [], lines = [...dead, ...nod, ...[...new Set(w.nights)].slice(0, 3)];
+  w.note(`Dawn. ${lines.join(' ') || 'A quiet night.'}${w.stash ? ` ${foodInStash(w)} food and ${stashed(w, 'plank')} planks left.` : ''}`, w.nightKills > 6 ? 'bad' : 'info');
 }
 
 // ---------- fire ----------
