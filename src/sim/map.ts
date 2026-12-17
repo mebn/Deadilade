@@ -4,25 +4,29 @@ import { rollLoot, type LootTable, type Stack } from './items';
 /** World units are metres. The nav grid is half-metre cells so buildings can sit at any angle. */
 export const W = 190, H = 140, CELL = 0.5;
 export const GW = W / CELL, GH = H / CELL;
-export const FREE = 0, WALL = 1, LOW = 2, DOOR = 3; // WALL blocks sight, LOW does not
+export const FREE = 0, WALL = 1, LOW = 2, DOOR = 3, WINDOW = 4; // WALL blocks sight, LOW and WINDOW do not
 
 export interface Pt { x: number; y: number }
 export type Furn = 'fridge' | 'cupboard' | 'shelf' | 'bed' | 'wardrobe' | 'table' | 'sofa' | 'crate' | 'medcab' | 'locker' | 'counter' | 'pew' | 'hay' | 'altar' | 'machine';
 export interface Furniture { type: Furn; x: number; y: number; w: number; h: number; rot: number; building: number; container: number }
-export interface Container { id: number; label: string; x: number; y: number; ax: number; ay: number; items: Stack[]; searched: boolean; building: number; corpse: boolean }
-export interface Door { id: number; x: number; y: number; building: number; cells: number[]; hp: number; openT: number; dx: number; dy: number; len: number }
-export interface WallPiece { x1: number; y1: number; x2: number; y2: number; kind: 'wall' | 'window' }
+export interface Container { id: number; label: string; x: number; y: number; ax: number; ay: number; items: Stack[]; searched: boolean; building: number; corpse: boolean; stash?: boolean; camp?: boolean; car?: boolean; rang?: boolean; lock?: Lock; clue?: Lock }
+/** Places that need a key or code, or a noisy break-in. */
+export type Lock = 'armoury' | 'basement' | 'bunker';
+export interface Door { id: number; x: number; y: number; building: number; kind: 'door' | 'window' | 'wall' | 'gate'; cells: number[]; hp: number; boards: number; openT: number; ax: number; ay: number; dx: number; dy: number; len: number }
+/** Anything solid that can be damaged, felled, rammed or repaired. Doors and windows keep their own health. */
+export interface Solid { id: number; kind: PropType | 'wall'; mat: 'wood' | 'stone' | 'metal' | 'plant'; x: number; y: number; hp: number; max: number; cells: number[]; prop: number; building: number; value: number }
+export interface WallPiece { solid: number; x1: number; y1: number; x2: number; y2: number; kind: 'wall' | 'window' }
 export type Kind = 'house' | 'church' | 'shop' | 'clinic' | 'gas' | 'barn' | 'school' | 'police' | 'warehouse' | 'office' | 'cabin' | 'hunter';
 export interface Opening { x: number; y: number; len: number; kind: 'door' | 'window' | 'gap' }
-export interface Building { id: number; name: string; kind: Kind; x: number; y: number; w: number; h: number; rot: number; openings: Opening[]; pieces: WallPiece[]; doors: number[]; containers: number[]; beds: Pt[]; roof: string; wall: string; height: number }
-export type PropType = 'pine' | 'bare' | 'fence' | 'hedgehog' | 'barrel' | 'crate' | 'wreck' | 'tank' | 'logs' | 'hay' | 'grave' | 'pole' | 'well' | 'tent' | 'campfire' | 'pump' | 'rock' | 'bush';
+export interface Building { id: number; name: string; kind: Kind; x: number; y: number; w: number; h: number; rot: number; openings: Opening[]; pieces: WallPiece[]; doors: number[]; windows: number[]; containers: number[]; beds: Pt[]; roof: string; wall: string; height: number }
+export type PropType = 'pine' | 'bare' | 'fence' | 'hedgehog' | 'barrel' | 'crate' | 'wreck' | 'tank' | 'logs' | 'hay' | 'grave' | 'pole' | 'well' | 'tent' | 'campfire' | 'pump' | 'rock' | 'bush' | 'hatch';
 export interface Prop { type: PropType; x: number; y: number; rot: number; v: number; x2?: number; y2?: number }
 export interface Road { pts: Pt[]; w: number; kind: 'road' | 'track' | 'path' }
 export interface GameMap {
-  seed: number; grid: Uint8Array; inside: Int16Array; doorAt: Int16Array; water: Uint8Array;
+  seed: number; grid: Uint8Array; solids: Solid[]; solidAt: Int32Array; inside: Int16Array; doorAt: Int16Array; water: Uint8Array;
   buildings: Building[]; furniture: Furniture[]; containers: Container[]; doors: Door[]; props: Prop[]; roads: Road[];
   river: Pt[]; bridges: { x: number; y: number; w: number; h: number; rot: number }[]; well: Pt; riverBanks: Pt[];
-  craters: { x: number; y: number; r: number }[]; trenches: Pt[][]; lake: { x: number; y: number; rx: number; ry: number }; field: Pt[]; spawn: Pt;
+  craters: { x: number; y: number; r: number }[]; trenches: Pt[][]; lake: { x: number; y: number; rx: number; ry: number }; field: Pt[]; spawn: Pt; bell: Pt;
 }
 
 export const idx = (x: number, y: number) => {
@@ -157,6 +161,7 @@ const BUILDINGS: B[] = [
   ['River House', 'house', 99, 53, 9, 8, -20, '#5a5f52', '#8d9a86'],
   ['Yellow House', 'house', 29, 68, 9, 8, -25, '#5d4a42', '#c9a552'],
   ['Gas Station', 'gas', 12, 75, 10, 7, -8, '#68727a', '#c5c8c4'],
+  ['Roadside Fuel', 'gas', 166, 84, 10, 7, 6, '#68727a', '#c9b99a'],
   ['Farmhouse', 'house', 24, 108, 11, 9, 8, '#5e3f36', '#a95645'],
   ['Barn', 'barn', 12, 126, 11, 17, -6, '#544a44', '#8b3f34'],
   ['School', 'school', 130, 80, 20, 12, -10, '#6e4a3d', '#c08d5b'],
@@ -175,8 +180,8 @@ export function makeMap(seed: number): GameMap {
   const rng = new Rng(seed);
   const n = GW * GH;
   const m: GameMap = {
-    seed, grid: new Uint8Array(n), inside: new Int16Array(n).fill(-1), doorAt: new Int16Array(n).fill(-1), water: new Uint8Array(n),
-    buildings: [], furniture: [], containers: [], doors: [], props: [], well: { x: 72.5, y: 78 }, riverBanks: [], spawn: { x: 49, y: 79 },
+    seed, grid: new Uint8Array(n), solids: [], solidAt: new Int32Array(n).fill(-1), inside: new Int16Array(n).fill(-1), doorAt: new Int16Array(n).fill(-1), water: new Uint8Array(n),
+    buildings: [], furniture: [], containers: [], doors: [], props: [], well: { x: 72.5, y: 78 }, riverBanks: [], spawn: { x: 49, y: 79 }, bell: { x: 0, y: 0 },
     river: smooth([[118, -4], [112, 20], [119, 42], [113, 66], [101, 88], [97, 112], [105, 144]]),
     roads: [
       { w: 6, kind: 'road', pts: smooth([[-4, 88], [22, 84], [45, 72], [70, 66], [92, 69], [114, 65], [136, 59], [155, 63], [172, 74], [194, 79]]) },
@@ -196,6 +201,11 @@ export function makeMap(seed: number): GameMap {
     craters: [],
   };
   const set = (x: number, y: number, v: number) => { const i = idx(x, y); if (i >= 0 && (m.grid[i] === FREE || v === WALL || v === DOOR)) m.grid[i] = v; };
+  const TOUGH: Partial<Record<PropType, [Solid['mat'], number, number]>> = { pine: ['wood', 110, 4], bare: ['wood', 140, 4], bush: ['plant', 20, 0], fence: ['wood', 45, 1], crate: ['wood', 60, 1], hay: ['plant', 50, 0], logs: ['wood', 160, 8], pole: ['wood', 120, 2], wreck: ['metal', 260, 3], barrel: ['metal', 70, 1], hedgehog: ['metal', 400, 2], grave: ['stone', 120, 0], rock: ['stone', 500, 0], tent: ['plant', 30, 0], pump: ['metal', 150, 1], campfire: ['stone', 80, 0] };
+  const addSolid = (kind: Solid['kind'], mat: Solid['mat'], hp: number, value: number, x: number, y: number, prop: number, building: number) => { const s: Solid = { id: m.solids.length, kind, mat, x, y, hp, max: hp, cells: [], prop, building, value }; m.solids.push(s); return s; };
+  /** Remember which cells a thing blocks, so they can be freed when it is destroyed. */
+  const claim = (s: Solid | null, x: number, y: number, v: number) => { const i = idx(x, y); if (i < 0 || m.grid[i] !== FREE) return; m.grid[i] = v; if (s) { s.cells.push(i); m.solidAt[i] = s.id; } };
+  const asSolid = (type: PropType, x: number, y: number) => { const t = TOUGH[type]; return t ? addSolid(type, t[0], t[1], t[2], x, y, m.props.length - 1, -1) : null; };
   const addContainer = (label: string, x: number, y: number, table: LootTable, building: number) => {
     const id = m.containers.length;
     m.containers.push({ id, label, x, y, ax: x, ay: y, items: rollLoot(rng, table), searched: false, building, corpse: false });
@@ -214,7 +224,7 @@ export function makeMap(seed: number): GameMap {
   for (let cy = 0; cy < GH; cy++) for (let cx = 0; cx < GW; cx++) if (onLake({ x: (cx + 0.5) * CELL, y: (cy + 0.5) * CELL }, 1)) { m.grid[cy * GW + cx] = LOW; m.water[cy * GW + cx] = 1; }
 
   BUILDINGS.forEach(([name, kind, x, y, w, h, rot, roof, wall], id) => {
-    const b: Building = { id, name, kind, x, y, w, h, rot: rot * deg, openings: [], pieces: [], doors: [], containers: [], beds: [], roof, wall, height: kind === 'church' ? 4.4 : kind === 'barn' || kind === 'warehouse' ? 3.6 : 2.7 };
+    const b: Building = { id, name, kind, x, y, w, h, rot: rot * deg, openings: [], pieces: [], doors: [], windows: [], containers: [], beds: [], roof, wall, height: kind === 'church' ? 4.4 : kind === 'barn' || kind === 'warehouse' ? 3.6 : 2.7 };
     m.buildings.push(b);
     const pl = plan(kind, w, h, id);
     b.openings = pl.open;
@@ -225,10 +235,10 @@ export function makeMap(seed: number): GameMap {
       if (inRect(b, c.x, c.y)) m.inside[i] = id;
     }
     const doorFor = new Map<Opening, Door>();
-    for (const o of pl.open) if (o.kind === 'door') {
+    for (const o of pl.open) if (o.kind !== 'gap') {
       const p = toWorld(b, o.x, o.y), along = o.x === 0 || o.x === w ? b.rot + Math.PI / 2 : b.rot;
-      const d: Door = { id: m.doors.length, x: p.x, y: p.y, building: id, cells: [], hp: 100, openT: 0, dx: Math.cos(along), dy: Math.sin(along), len: o.len };
-      m.doors.push(d); b.doors.push(d.id); doorFor.set(o, d);
+      const d: Door = { id: m.doors.length, x: p.x, y: p.y, building: id, kind: o.kind, cells: [], hp: o.kind === 'door' ? 100 : 45, boards: 0, openT: 0, ax: p.x, ay: p.y, dx: Math.cos(along), dy: Math.sin(along), len: o.len };
+      m.doors.push(d); (o.kind === 'door' ? b.doors : b.windows).push(d.id); doorFor.set(o, d);
     }
     // Furniture first; walls and doors overwrite it where they touch.
     for (const [type, fx, fy, fw, fh, table, label] of pl.furn) {
@@ -240,22 +250,24 @@ export function makeMap(seed: number): GameMap {
       m.furniture.push(f);
     }
     const walls: [number, number, number, number][] = [[0, 0, w, 0], [w, 0, w, h], [w, h, 0, h], [0, h, 0, 0], ...pl.walls];
+    const stone = ['church', 'clinic', 'police', 'gas', 'school'].includes(kind);
     for (const [x1, y1, x2, y2] of walls) {
+      const sections: Solid[] = [], section = (t: number) => { const k = Math.floor((t + 0.001) / 1.5), q = toWorld(b, x1 + ux * (k + 0.5) * 1.5, y1 + uy * (k + 0.5) * 1.5); return (sections[k] ??= addSolid('wall', stone ? 'stone' : 'wood', stone ? 950 : 240, 2, q.x, q.y, -1, id)); };
       const len = Math.hypot(x2 - x1, y2 - y1), ux = (x2 - x1) / len, uy = (y2 - y1) / len;
       const at = (t: number) => pl.open.find((o) => Math.abs((o.x - x1) * uy - (o.y - y1) * ux) < 0.05 && Math.abs((o.x - x1) * ux + (o.y - y1) * uy - t) < o.len / 2);
       for (let t = 0; t <= len; t += 0.08) {
         const o = at(t), p = toWorld(b, x1 + ux * t, y1 + uy * t), i = idx(p.x, p.y);
         if (o?.kind === 'gap' || i < 0) continue;
         if (o?.kind === 'door') { if (m.grid[i] !== WALL) { m.grid[i] = DOOR; const d = doorFor.get(o)!; m.doorAt[i] = d.id; if (!d.cells.includes(i)) d.cells.push(i); } }
-        else if (o?.kind === 'window') { if (m.grid[i] !== WALL && m.grid[i] !== DOOR) m.grid[i] = LOW; }
-        else if (m.grid[i] !== DOOR) m.grid[i] = WALL;
+        else if (o?.kind === 'window') { if (m.grid[i] !== WALL && m.grid[i] !== DOOR) { m.grid[i] = WINDOW; const d = doorFor.get(o)!; m.doorAt[i] = d.id; if (!d.cells.includes(i)) d.cells.push(i); } }
+        else if (m.grid[i] !== DOOR && m.grid[i] !== WINDOW && m.grid[i] !== WALL) { m.grid[i] = WALL; const s = section(Math.min(t, len - 0.01)); s.cells.push(i); m.solidAt[i] = s.id; }
       }
       const step = 0.5;
       for (let t = 0; t < len - 0.01; t += step) {
         const e = Math.min(len, t + step), o = at((t + e) / 2);
         if (o && o.kind !== 'window') continue;
         const a = toWorld(b, x1 + ux * t, y1 + uy * t), c = toWorld(b, x1 + ux * e, y1 + uy * e);
-        b.pieces.push({ x1: a.x, y1: a.y, x2: c.x, y2: c.y, kind: o ? 'window' : 'wall' });
+        b.pieces.push({ solid: section(t).id, x1: a.x, y1: a.y, x2: c.x, y2: c.y, kind: o ? 'window' : 'wall' });
       }
     }
   });
@@ -263,13 +275,13 @@ export function makeMap(seed: number): GameMap {
   const nearRoad = (p: Pt, pad: number) => m.roads.some((r) => lineDist(p, r.pts) < r.w / 2 + pad);
   const nearHouse = (p: Pt, pad: number) => m.buildings.some((b) => inRect(b, p.x, p.y, pad));
   const prop = (type: PropType, x: number, y: number, rot = 0, r = 0.3) => {
-    m.props.push({ type, x, y, rot: rot * deg, v: rng.int(0, 99) });
-    for (let a = -r; a <= r; a += 0.25) for (let b = -r; b <= r; b += 0.25) if (a * a + b * b <= r * r + 0.01) set(x + a, y + b, LOW);
+    m.props.push({ type, x, y, rot: rot * deg, v: rng.int(0, 99) }); const s = asSolid(type, x, y);
+    for (let a = -r; a <= r; a += 0.25) for (let b = -r; b <= r; b += 0.25) if (a * a + b * b <= r * r + 0.01) claim(s, x + a, y + b, LOW);
   };
   const boxProp = (type: PropType, x: number, y: number, rot: number, w: number, h: number) => {
-    m.props.push({ type, x, y, rot: rot * deg, v: rng.int(0, 99) });
+    m.props.push({ type, x, y, rot: rot * deg, v: rng.int(0, 99) }); const s = asSolid(type, x, y);
     const b = { x, y, w, h, rot: rot * deg };
-    for (let u = 0.1; u < w; u += 0.25) for (let v = 0.1; v < h; v += 0.25) { const q = toWorld(b, u, v); set(q.x, q.y, LOW); }
+    for (let u = 0.1; u < w; u += 0.25) for (let v = 0.1; v < h; v += 0.25) { const q = toWorld(b, u, v); claim(s, q.x, q.y, LOW); }
   };
   const fence = (pts: [number, number][], gaps: number[] = []) => {
     for (let i = 1; i < pts.length; i++) {
@@ -280,7 +292,8 @@ export function makeMap(seed: number): GameMap {
         // Leave openings where roads cross, at chosen spots, and where time has knocked a section down.
         if (gaps.includes(i * 100 + s) || nearRoad(mid, 1) || nearHouse(mid, 1.5) || rng.chance(0.14)) continue;
         m.props.push({ type: 'fence', x: a.x, y: a.y, x2: b.x, y2: b.y, rot: 0, v: rng.int(0, 99) });
-        for (let t = 0; t <= 1; t += 0.1) set(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, LOW);
+        const sol = asSolid('fence', mid.x, mid.y);
+        for (let t = 0; t <= 1; t += 0.1) claim(sol, a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, LOW);
       }
     }
   };
@@ -293,10 +306,10 @@ export function makeMap(seed: number): GameMap {
   for (let i = 0; i < 12; i++) prop('grave', 89 + (i % 4) * 2.2 + rng.range(-0.3, 0.3), 37.5 + Math.floor(i / 4) * 2.6, rng.range(-8, 8), 0.2);
   for (const [x, y] of [[124, 61], [126.5, 65], [121.5, 70], [119, 58], [130, 54], [141, 65], [116, 72], [104, 71]]) prop('hedgehog', x, y, rng.range(0, 90), 0.4);
   boxProp('tank', 128.5, 47, 28, 5.6, 3);
-  for (const [x, y, r] of [[38, 79, 40], [89, 70.6, 8], [62, 34.5, 60], [146, 63, -30], [25, 86.5, -15], [158, 92, 72], [166, 72, 40], [7, 83, -4]]) {
-    boxProp('wreck', x, y, r, 3.9, 1.8); addContainer('Car boot', x, y, 'home', -1);
+  for (const [x, y, r] of [[38, 79, 40], [89, 70.6, 8], [62, 34.5, 60], [146, 63, -30], [25, 86.5, -15], [161, 95, 72], [166, 72, 40], [7, 83, -4]]) {
+    boxProp('wreck', x, y, r, 3.9, 1.8); m.containers[addContainer('Car boot', x, y, 'home', -1)].car = true;
   }
-  boxProp('pump', 11, 81, -8, 0.8, 0.8); boxProp('pump', 15, 80.4, -8, 0.8, 0.8);
+  boxProp('pump', 11, 81, -8, 0.8, 0.8); boxProp('pump', 15, 80.4, -8, 0.8, 0.8); boxProp('pump', 158.6, 81, 6, 0.8, 0.8); boxProp('pump', 158.2, 84.5, 6, 0.8, 0.8);
   for (const [x, y, r] of [[160, 124, -14], [165, 126, -14], [154, 99, 60], [146, 118, 10], [184, 126, 20]]) boxProp('logs', x, y, r, 4.4, 1.8);
   for (const [x, y, r] of [[58, 118, 20], [70, 126, -35], [61, 131, 60], [77, 116, 5], [23, 119, 0]]) boxProp('hay', x, y, r, 1.6, 1.4);
   for (const [x, y, r] of [[84, 17, -20], [91, 16, 25], [93, 23, 80]]) boxProp('tent', x, y, r, 3, 2.2);
@@ -304,6 +317,14 @@ export function makeMap(seed: number): GameMap {
   for (const [x, y, t, l] of [[86.5, 24, 'kitchen', 'Cool box'], [95, 18.5, 'hunter', 'Camp crate'], [123, 48.5, 'guns', 'Ammo crate'], [135, 66.2, 'guns', 'Ammo crate'], [134, 70.5, 'medical', 'Field medic box'], [147, 124, 'work', 'Tool crate'], [165, 35.5, 'home', 'Fishing box'], [75, 34, 'home', 'Lost backpack']] as [number, number, LootTable, string][]) {
     boxProp('crate', x, y, rng.range(-30, 30), 0.9, 0.9); addContainer(l, x, y, t, -1);
   }
+  // Locked places: the police armoury, the school basement, and a bunker in the north-west woods.
+  const lock = (id: number, label: string, kind: Lock, table: LootTable) => { const c = m.containers[id]; c.label = label; c.lock = kind; c.items = rollLoot(rng, table); };
+  const of = (kind: Kind, label: string) => m.buildings.find((b) => b.kind === kind)!.containers.find((i) => m.containers[i].label === label)!;
+  lock(of('police', 'Gun locker'), 'Armoury', 'armoury', 'guns'); m.containers[of('police', 'Armoury')].items.push({ id: 'rifle', n: 1 }, { id: 'ammo', n: 20 });
+  lock(of('school', 'Bookshelf'), 'Basement hatch', 'basement', 'drop'); boxProp('hatch', 35.5, 14, 12, 1.8, 1.4); lock(addContainer('Bunker', 35.5, 14, 'bunker', -1), 'Bunker', 'bunker', 'bunker');
+  const church = m.buildings.find((b) => b.kind === 'church')!; m.bell = toWorld(church, church.w / 2, church.h - 2.2);
+  const hide = m.containers.filter((c) => c.building >= 0 && !c.lock && m.buildings[c.building].kind !== 'warehouse');
+  for (const k of ['armoury', 'basement', 'bunker'] as Lock[]) { let c = rng.pick(hide); while (c.clue) c = rng.pick(hide); c.clue = k; }
   for (const [x, y] of [[19, 79.5], [148, 105], [166, 104.5], [183, 105], [9, 79.8], [141, 121.5]]) prop('barrel', x, y, 0, 0.3);
   m.roads[0].pts.forEach((p, i, a) => {
     if (i % 4 !== 2 || i + 1 >= a.length) return;
@@ -339,6 +360,8 @@ export function makeMap(seed: number): GameMap {
       if (d < best && clearSight(m, x, y, c.x, c.y)) { best = d; c.ax = x; c.ay = y; }
     }
   }
+  // Likewise for boarding up each door and window: from the inside if there is room, else from outside.
+  for (const d of m.doors) { let best = Infinity; for (let dy = -2.5; dy <= 2.5; dy += CELL) for (let dx = -2.5; dx <= 2.5; dx += CELL) { const i = idx(d.x + dx, d.y + dy); if (i < 0 || !main[i] || m.grid[i] !== FREE) continue; const x = (i % GW + 0.5) * CELL, y = (Math.floor(i / GW) + 0.5) * CELL, q = Math.hypot(x - d.x, y - d.y) + (m.inside[i] === d.building ? 0 : 1.2); if (q < best) { best = q; d.ax = x; d.ay = y; } } }
   for (let k = 2; k < m.river.length - 1; k++) for (const s of [-1, 1]) {
     const a = m.river[k], b = m.river[k + 1], l = Math.hypot(b.x - a.x, b.y - a.y);
     const x = a.x + (s * (b.y - a.y) * 4.4) / l, y = a.y - (s * (b.x - a.x) * 4.4) / l, i = idx(x, y);
@@ -355,7 +378,7 @@ export function flood(m: GameMap, from: Pt): Uint8Array {
   while (q.length) {
     const i = q.pop()!, x = i % GW;
     for (const j of [x > 0 ? i - 1 : -1, x < GW - 1 ? i + 1 : -1, i - GW, i + GW]) {
-      if (j < 0 || j >= seen.length || seen[j] || m.grid[j] === WALL || m.grid[j] === LOW) continue;
+      if (j < 0 || j >= seen.length || seen[j] || m.grid[j] === WALL || m.grid[j] === LOW || m.grid[j] === WINDOW) continue;
       seen[j] = 1; q.push(j);
     }
   }

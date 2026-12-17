@@ -1,4 +1,4 @@
-import { CELL, DOOR, FREE, GH, GW, LOW, WALL, idx, type GameMap, type Pt } from './map';
+import { CELL, DOOR, FREE, GH, GW, LOW, WALL, WINDOW, idx, type GameMap, type Pt } from './map';
 
 /** A* over the nav grid. Buffers are reused between searches and invalidated with a stamp. */
 export class Pathfinder {
@@ -9,7 +9,8 @@ export class Pathfinder {
   private run = 0;
   private heap: number[] = [];
   private key = new Float32Array(GW * GH);
-  constructor(private m: GameMap) {}
+  /** @param road when given, cells off the road cost more */
+  constructor(private m: GameMap, private road?: Uint8Array) {}
 
   private push(i: number) {
     const h = this.heap, k = this.key; let c = h.length; h.push(i);
@@ -67,11 +68,14 @@ export class Pathfinder {
         if (X < 0 || Y < 0 || X >= GW || Y >= GH) continue;
         const j = Y * GW + X, v = grid[j];
         if (v === WALL || v === LOW || this.done[j] === run) continue;
+        // Only the dead go through unbroken glass.
+        if (v === WINDOW && doorCost < 5 && this.m.doors[this.m.doorAt[j]].hp > 0) continue;
         if (dx && dy && (!this.open(i + dx) || !this.open(i + dy * GW))) continue;
         let c = dx && dy ? 1.414 : 1;
-        if (v === DOOR && this.m.doors[this.m.doorAt[j]].hp > 0) c += doorCost;
+        if (v === DOOR || v === WINDOW) { const d = this.m.doors[this.m.doorAt[j]]; if (d.hp > 0) c += doorCost * (doorCost < 5 ? 1 : (Math.max(0.15, Math.min(6, d.hp / 100)) + d.boards * 0.9) * (v === WINDOW ? 1.6 : 1)); }
         // Prefer a little distance from walls: looks natural and avoids snagging.
         if (grid[j + 1] || grid[j - 1] || grid[j + GW] || grid[j - GW]) c += 0.35;
+        if (this.road && !this.road[j]) c *= 1.9;
         const g = this.g[i] + c;
         if (this.stamp[j] === run && g >= this.g[j]) continue;
         this.g[j] = g; this.stamp[j] = run; this.from[j] = i;
@@ -82,7 +86,7 @@ export class Pathfinder {
     }
     return null;
   }
-  private open(i: number) { const v = this.m.grid[i]; return v === FREE || v === DOOR; }
+  private open(i: number) { const v = this.m.grid[i]; return v === FREE || v === DOOR || v === WINDOW; }
   private walk(x: number, y: number) { const i = idx(x, y); return i >= 0 && this.open(i); }
 
   private trace(e: number, a: Pt, b: Pt): Pt[] {
@@ -92,7 +96,7 @@ export class Pathfinder {
     // Straighten: skip every waypoint we can walk to directly.
     const out: Pt[] = []; let at = a, i = 0;
     while (i < raw.length) {
-      let k = Math.min(raw.length - 1, i + 24);
+      let k = Math.min(raw.length - 1, i + (this.road ? 7 : 24));
       while (k > i && !this.walkLine(at.x, at.y, raw[k].x, raw[k].y)) k--;
       out.push(raw[k]); at = raw[k]; i = k + 1;
     }

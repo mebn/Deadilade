@@ -62,10 +62,10 @@ describe('zombies', () => {
 it('plays three unattended days on several seeds without breaking', () => {
   const rows = [];
   for (const seed of [1, 2, 3, 4, 5, 6]) {
-    const w = new World(seed), t0 = performance.now(); let worst = 0, n = 0;
-    while (w.time < DAY * 3 && !w.over) { const t = performance.now(); w.tick(); worst = Math.max(worst, performance.now() - t); n++; w.encounters.splice(0).forEach((e) => w.respond(e.unit, 'recruit')); w.fx.length = 0; w.alerts.length = 0; }
+    const w = new World(seed), t0 = performance.now(), seen = new Set<string>(); let worst = 0, n = 0, asked = 0; if (seed % 2) w.setHome(4);
+    while (w.time < DAY * 3 && !w.over) { const t = performance.now(); w.tick(); worst = Math.max(worst, performance.now() - t); n++; w.encounters.splice(0).forEach((e) => w.respond(e.unit, 'recruit')); w.fx.length = 0; w.alerts.length = 0; while (w.prompts.length && asked < 400) { asked++; w.answer(w.prompts[0].title === 'The Sawmill' ? w.prompts[0].choices.length - 1 : 0); } for (const s of w.squad) if (s.action) seen.add(s.action.kind); }
     for (const u of [...w.survivors, ...w.zombies]) { expect(Number.isFinite(u.x + u.y + u.hp)).toBe(true); }
-    rows.push({ seed, over: w.over, day: +(w.time / DAY + 1).toFixed(2), squad: w.squad.length, kills: w.kills, msPerTick: +((performance.now() - t0) / n).toFixed(2), worst: +worst.toFixed(1), last: w.dead.map((d) => d.cause).join('; ').slice(0, 110) });
+    rows.push({ seed, over: w.over, day: +(w.time / DAY + 1).toFixed(2), squad: w.squad.length, kills: w.kills, msPerTick: +((performance.now() - t0) / n).toFixed(2), worst: +worst.toFixed(1), built: w.structs.length, felled: w.map.solids.filter((q) => q.hp <= 0).length, acts: seen.size, last: w.dead.map((d) => d.cause).join('; ').slice(0, 60) });
   }
   console.table(rows);
 }, 120000);

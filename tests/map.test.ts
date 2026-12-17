@@ -7,9 +7,9 @@ describe('map', () => {
     const m = makeMap(seed), seen = flood(m, m.spawn);
     const bad = m.containers.filter((c) => c.ax === c.x && c.ay === c.y || !seen[idx(c.ax, c.ay)]).map((c) => `${c.label} @ ${m.buildings[c.building]?.name ?? 'outdoors'}`);
     expect(bad).toEqual([]);
-    for (const d of m.doors) expect(d.cells.length, `door of ${m.buildings[d.building].name}`).toBeGreaterThan(1);
+    for (const d of m.doors.filter((q) => q.kind === 'door')) expect(d.cells.length, `door of ${m.buildings[d.building].name}`).toBeGreaterThan(1);
     for (const b of m.buildings) for (const bed of b.beds) expect(seen[idx(bed.x, bed.y)], `bed in ${b.name}`).toBe(1);
-    for (const d of m.doors) expect(d.cells.some((c) => seen[c]), `door ${d.id} ${m.buildings[d.building].name}`).toBe(true);
+    for (const d of m.doors.filter((q) => q.kind === 'door')) expect(d.cells.some((c) => seen[c]), `door ${d.id} ${m.buildings[d.building].name}`).toBe(true);
     expect(m.riverBanks.length).toBeGreaterThan(20);
   });
   it('houses are sealed when doors are shut', () => {
@@ -26,7 +26,7 @@ describe('map', () => {
   });
   it('finds a long route across the bridge quickly', () => {
     const m = makeMap(3), p = new Pathfinder(m), t = performance.now();
-    expect(p.find(m.spawn.x, m.spawn.y, m.buildings[15].x, m.buildings[15].y, 1)).not.toBeNull();
+    expect(p.find(m.spawn.x, m.spawn.y, m.buildings.find((b) => b.kind === 'warehouse')!.x, m.buildings.find((b) => b.kind === 'warehouse')!.y, 1)).not.toBeNull();
     expect(performance.now() - t).toBeLessThan(150);
   });
 });

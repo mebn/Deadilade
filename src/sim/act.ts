@@ -1,6 +1,7 @@
 import { GUNS, ITEM_IDS, MELEE, type ItemId } from './items';
-import { H, W, type Pt } from './map';
+import { H, W, idx, type Pt } from './map';
 import { DAY, dist, type World } from './world';
+import { act2 } from './act2';
 import type { Survivor, Unit } from './types';
 
 /** Carry out the chosen action for one tick. */
@@ -28,7 +29,7 @@ export function act(w: World, s: Survivor, dt: number) {
       face(s, u);
       if (s.cd <= 0) {
         s.cd = m.cd * (w.arms(s) < 2 ? 1.3 : 1) * (s.rest < 15 ? 1.4 : 1); s.swing = 0.3; w.fx.push({ type: 'swing', x: s.x, y: s.y, dir: s.dir });
-        if (w.rng.chance(0.82 - s.fear / 400)) { hit(w, s, u, m.dmg * w.rng.range(0.8, 1.25)); if (s.melee === 'bat' && u.kind === 'zombie' && !u.dead) { const k = 0.5 / Math.max(0.2, d); const p = w.path.nearestFree(u.x + (u.x - s.x) * k, u.y + (u.y - s.y) * k, 1); if (p && w.path.walkLine(u.x, u.y, p.x, p.y)) { u.x = p.x; u.y = p.y; } u.stagger = 0.8; } }
+        if (w.rng.chance(0.82 - s.fear / 400)) { w.train(s, 'fight', 0.5); hit(w, s, u, m.dmg * w.rng.range(0.8, 1.25) * (1 + w.level(s, 'fight') * 0.1) * (s.hook && s.melee === 'fists' ? 2.6 : 1) * (s.revenge === u.id ? 1.4 : 1)); if (s.melee === 'bat' && u.kind === 'zombie' && !u.dead) { const k = 0.5 / Math.max(0.2, d); const p = w.path.nearestFree(u.x + (u.x - s.x) * k, u.y + (u.y - s.y) * k, 1); if (p && w.path.walkLine(u.x, u.y, p.x, p.y)) { u.x = p.x; u.y = p.y; } u.stagger = 0.8; } }
         w.noise(s.x, s.y, 5);
       }
       return;
@@ -40,17 +41,18 @@ export function act(w: World, s: Survivor, dt: number) {
       s.path = null; face(s, u); speak(); a.t += dt;
       if (a.t < 0.35 || s.cd > 0) return;
       s.cd = g.cd * (w.arms(s) < 2 ? 1.5 : 1); s.swing = 0.18; s.bag.ammo--;
-      const p = 0.5 + s.traits.aim * 0.5 - (d / g.range) * 0.4 - s.fear / 350 - (s.ill ? 0.08 : 0) - w.dark * 0.1, ok = w.rng.chance(p);
+      const p = 0.5 + s.traits.aim * 0.5 - (d / g.range) * 0.4 + w.level(s, 'shoot') * 0.05 - s.fear / 350 - (s.ill ? 0.08 : 0) - w.dark * 0.1, ok = w.rng.chance(p);
       w.fx.push({ type: 'shot', x: s.x, y: s.y, x2: u.x + (ok ? 0 : w.rng.range(-1.5, 1.5)), y2: u.y + (ok ? 0 : w.rng.range(-1.5, 1.5)) });
-      if (ok) hit(w, s, u, g.dmg * w.rng.range(0.85, 1.2));
+      w.train(s, 'shoot', 0.4); if (ok) hit(w, s, u, g.dmg * w.rng.range(0.85, 1.2));
       if (s.gun === 'shotgun') for (const z of w.zombies) if (z !== u && !z.dead && dist(z, u) < 1.6 && w.rng.chance(0.6)) hit(w, s, z, 45);
-      w.noise(s.x, s.y, g.noise); return;
+      w.noise(s.x, s.y, s.faction === 'camp' ? 12 : g.noise); return;
     }
     case 'loot': {
       const c = w.map.containers[a.container!]; if (!c) return done();
       if (!w.goTo(s, { x: c.ax, y: c.ay }, 0.6, w.speed(s), dt)) { if (!a.order && s.path && a.t === 0) speak(); return; }
       face(s, c); if (c.searched && !c.items.some((k) => w.wants(s, k))) return done();
-      if (!work(w.arms(s) === 2 ? 1.7 : w.arms(s) === 1 ? 3 : 6)) return;
+      if (c.lock && !w.keys.has(c.lock)) { if (c.lock === 'bunker') { w.say(s, 'Locked tight. There must be a key somewhere.', 4); return done(); } if (w.tickN % 26 === 0) { w.noise(s.x, s.y, 26); s.swing = 0.3; } if (!work(16 / (1 + w.level(s, 'build') * 0.2))) return; w.keys.add(c.lock); a.t = 0; }
+      if (!work((w.arms(s) === 2 || s.hook ? 1.7 : w.arms(s) === 1 ? 3 : 6) / (1 + w.level(s, 'scavenge') * 0.12))) return;
       const left = c.searched, got = w.take(s, c); w.noise(s.x, s.y, 4);
       w.say(s, got.length ? got.join(', ') : left ? 'Can\'t carry any more.' : w.rng.pick(['Empty.', 'Nothing.', 'Already picked clean.']), 2.2);
       // A building search stays ordered until every container is done.
@@ -59,17 +61,17 @@ export function act(w: World, s: Survivor, dt: number) {
     case 'eat': case 'drink': case 'pills': speak(); s.path = null; if (work(a.kind === 'eat' ? 2.5 : 1.5)) { w.use(s, a.item!); done(); } return;
     case 'drinkAt': {
       speak(); if (!w.goTo(s, a.pos!, a.dirty ? 0.7 : 1.9, w.speed(s), dt)) return; face(s, a.pos!);
-      if (work(3)) { s.water = 100; while (!a.dirty && s.bag.water < 2 && w.wants(s, { id: 'water', n: 1 })) s.bag.water++; if (a.dirty && w.rng.chance(0.3)) w.makeIll(s, 'stomach flu'); done(); } return;
+      if (work(3)) { s.water = 100; while ((!a.dirty || s.bag.filter) && s.bag.water < 2 && w.wants(s, { id: 'water', n: 1 })) s.bag.water++; if (a.dirty && !s.bag.filter && w.rng.chance(0.3)) w.makeIll(s, 'stomach flu'); done(); } return;
     }
     case 'sleep': {
       if (!s.asleep && a.pos && !w.goTo(s, a.pos, 0.45, w.speed(s), dt)) { speak(); return; }
-      s.path = null; if (!s.asleep) { s.asleep = true; if (a.pos) { s.x = a.pos.x; s.y = a.pos.y; } } a.running = true; s.fear = Math.max(0, s.fear - dt * 4);
+      s.path = null; if (!s.asleep) { s.asleep = true; if (a.pos && (w.map.grid[idx(a.pos.x, a.pos.y)] !== 0)) a.pos = undefined; if (a.pos) { s.x = a.pos.x; s.y = a.pos.y; } } a.running = true; s.fear = Math.max(0, s.fear - dt * 4);
       if (s.rest > 97) { s.asleep = false; done(); } return;
     }
-    case 'bandage': speak(); s.path = null; if (work(s.bag.bandage ? 2.2 : 6)) { if (s.bag.bandage) w.use(s, 'bandage'); else s.bleed = 0; done(); } return;
+    case 'bandage': speak(); s.path = null; if (work(s.bag.bandage ? 2.2 : 6)) { if (s.bag.bandage) w.use(s, 'bandage'); else { s.bleed = 0; if (w.lively && w.rng.chance(0.2)) w.makeIll(s, 'an infected wound'); } done(); } return;
     case 'revive': {
       if (u?.kind !== 'survivor' || !u.downed) return done(); speak(); if (!w.goTo(s, u, 1, w.speed(s, true), dt)) return; face(s, u);
-      if (work(3)) { u.downed = 0; u.hp = 25; u.bleed = 0; u.fear = Math.min(u.fear, 40); u.bonds[s.id] = (u.bonds[s.id] ?? 0) + 35; s.bonds[u.id] = (s.bonds[u.id] ?? 0) + 10; w.say(u, `Thank you, ${s.name}.`); if (s.faction === 'squad') w.note(`${s.name} got ${u.name} back on their feet.`, 'good', u); done(); } return;
+      if (work(3.4 - w.level(s, 'medic') * 0.4)) { w.train(s, 'medic', 3); w.tell(s, `saved ${u.name}'s life`); w.tell(u, `was saved by ${s.name}`); u.revenge = null; u.downed = 0; u.hp = 25 + w.level(s, 'medic') * 6; u.bleed = 0; u.fear = Math.min(u.fear, 40); u.bonds[s.id] = (u.bonds[s.id] ?? 0) + 35; s.bonds[u.id] = (s.bonds[u.id] ?? 0) + 10; w.say(u, `Thank you, ${s.name}.`); if (s.faction === 'squad') w.note(`${s.name} got ${u.name} back on their feet.`, 'good', u); done(); } return;
     }
     case 'share': { if (u?.kind !== 'survivor' || u.dead) return done(); if (!w.goTo(s, u, 1.3, w.speed(s), dt)) return; face(s, u); speak(); if (work(0.8)) { w.give(s, a.item as ItemId, u); done(); } return; }
     case 'regroup': if (!u || dist(s, u) < 5) return done(); speak(); w.goTo(s, u, 4, w.speed(s), dt); return;
@@ -95,6 +97,7 @@ export function act(w: World, s: Survivor, dt: number) {
       w.encounters.push({ unit: s.id, text: s.mood === 'friendly' ? `"You're the first living people I've seen in days. I'm ${s.name}. I used to be a ${s.job}. Any room for one more?"` : s.mood === 'wary' ? `"That's close enough." ${s.name} looks ${hurt ? 'hungry and worn out' : 'tired but capable'}. "I don't want trouble. Do you?"` : `"Nice little group you've got." ${s.name} smiles a bit too widely and keeps glancing at your bags${pack > 2 ? ', though theirs is full' : ''}.` });
       s.stayT = Math.min(s.stayT, DAY); return done();
     }
+    default: return act2(w, s, dt, a, { done, work, speak });
   }
 }
 
