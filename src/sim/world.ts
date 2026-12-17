@@ -218,7 +218,9 @@ export class World {
   hurt(u: Unit, dmg: number, by: Unit | null) {
     if (u.dead) return;
     if (u.kind === 'zombie' && u.type === 'brute' && dmg < 60) dmg *= 0.55;
-    u.hp -= dmg; this.fx.push(u.figure === 'kid' ? { type: 'dust', x: u.x, y: u.y } : { type: 'blood', x: u.x, y: u.y, n: dmg > 25 ? 3 : 1 });
+    u.hp -= dmg; this.fx.push(u.figure === 'kid' ? { type: 'dust', x: u.x, y: u.y } : { type: 'blood', x: u.x, y: u.y, n: dmg > 25 ? 3 : 1,
+      dir: by ? Math.atan2(u.y - by.y, u.x - by.x) : undefined,
+      height: u.kind === 'zombie' && u.type === 'crawler' ? .24 : 1.04 });
     if (u.kind === 'zombie') {
       u.stagger = Math.max(u.stagger, dmg > 25 ? 0.45 : 0.15);
       if (by && by.kind === 'survivor' && u.state !== 'chase') { u.state = 'chase'; u.target = by.id; }

@@ -508,7 +508,8 @@ export function housePic(a: Atlas, b: Building): Pic {
 
 // ---------- people ----------
 export const CELLW = 56, CELLH = 56, FOOT = 16, DIRS = 8;
-export const POSE = { idle: 0, walk: 1, act: 5, crouch: 6, lie: 7 } as const;
+export const POSE = { idle: 0, walk: 1, act: 5, crouch: 6, lie: 7, recoil: 8, flinch: 9, fall: 10, follow: 11 } as const;
+export const POSES = POSE.follow + 1;
 export interface Look { skin: string; hair: string; coat: string; legs: string; hat: string | null; pack: string | null; zombie: boolean; noL: boolean; noR: boolean; weapon: 'none' | 'blade' | 'bat' | 'gun' | 'long' | 'spear'; figure: Figure; style: number; hook: boolean; type: ZType }
 const pick = <T,>(xs: T[], n: number) => xs[((n % xs.length) + xs.length) % xs.length];
 export function survivorLook(seed: number, figure: Figure): Omit<Look, 'noL' | 'noR' | 'weapon' | 'zombie' | 'hook' | 'type'> {
@@ -520,16 +521,25 @@ export function zombieLook(v: number, figure: Figure, type: ZType): Look {
 function plainDead(v: number, figure: Figure): Look { return { figure, style: v * 3 + 1, hook: false, type: 'walker', skin: pick(['#8fa37a', '#9aa58c', '#7d9480', '#a3a487'], v), hair: pick(['#3b3b33', '#55503f', '#2d302c'], v), coat: pick(['#5d6157', '#6d5a50', '#4c5a66', '#74705c', '#59484f', '#3f4d45'], v), legs: pick(['#3c3d3a', '#4a4038', '#34404a'], v), hat: null, pack: null, zombie: true, noL: v === 4, noR: false, weapon: 'none' }; }
 
 export function sheet(k: Look): CanvasSource {
-  const [c, g] = canvas(CELLW * DIRS * 2, CELLH * 8 * 2); g.scale(2,2); g.lineCap = 'round'; g.lineJoin = 'round';
-  for (let d = 0; d < DIRS; d++) for (let pose = 0; pose < 8; pose++) person(g, d * CELLW + CELLW / 2, pose * CELLH + CELLH - FOOT, (d / DIRS) * Math.PI * 2, pose, k);
+  const [c, g] = canvas(CELLW * DIRS * 2, CELLH * POSES * 2); g.scale(2,2); g.lineCap = 'round'; g.lineJoin = 'round';
+  for (let d = 0; d < DIRS; d++) for (let pose = 0; pose < POSES; pose++) person(g, d * CELLW + CELLW / 2, pose * CELLH + CELLH - FOOT, (d / DIRS) * Math.PI * 2, pose, k);
   crisp(c, true, 14); return new CanvasSource({ resource: c, resolution: 2, scaleMode: 'linear' });
 }
 /** A tiny jointed figure, projected like the rest of the world, so all eight directions come for free. */
 function person(g: Ctx, ox: number, oy: number, dir: number, pose: number, k: Look) {
-  const lie = pose === POSE.lie, cr = pose === POSE.crouch, act = pose === POSE.act, fx = Math.cos(dir), fy = Math.sin(dir), step = pose >= 1 && pose <= 4 ? Math.sin(((pose - 1) / 4) * Math.PI * 2 + 0.6) : 0, bob = pose >= 1 && pose <= 4 ? Math.abs(step) * 0.06 : 0;
+  const lie = pose === POSE.lie, cr = pose === POSE.crouch, act = pose === POSE.act || pose === POSE.recoil, fx = Math.cos(dir), fy = Math.sin(dir), step = pose >= 1 && pose <= 4 ? Math.sin(((pose - 1) / 4) * Math.PI * 2 + 0.6) : 0, bob = pose >= 1 && pose <= 4 ? Math.abs(step) * 0.06 : 0;
+  const recoil = pose === POSE.recoil, flinch = pose === POSE.flinch;
+  const falling = pose === POSE.fall, follow = pose === POSE.follow;
+  const aiming = act && (k.weapon === 'long' || k.weapon === 'gun');
+  const sprint = k.type === 'sprinter', heavy = k.type === 'brute';
   // f = forwards, r = to the right, z = up (metres). Lying down tips the body backwards onto the ground.
   const kid = k.figure === 'kid', size = kid ? 0.7 : k.type === 'brute' ? 1.22 : k.figure === 'woman' ? 0.95 : 1, crawl = k.type === 'crawler', wide = k.type === 'bloater' ? 1.75 : k.type === 'brute' ? 1.35 : k.figure === 'woman' ? 0.84 : 1;
   const P = (f: number, r: number, z: number): [number, number, number] => { f *= size; r *= size * Math.min(1.4, wide); z *= size;
+    if (falling && !crawl) {
+      const t = z;
+      z = Math.max(.06, t*.58 + f*.65);
+      f = .44 - t*.79 + f*.55;
+    }
     if (crawl && !lie) { const t = z; z = 0.16 + (t > 1.4 ? 0.14 : 0); f = t - 0.9 + f * 0.6; } if (lie) { const t = z; z = 0.18 + Math.max(0, f) * 0.5; f = 0.8 - t; } const x = fx * f - fy * r, y = fy * f + fx * r; return [ox + x * PPM, oy + y * PPM * K - z * PPM * ZK, y]; };
   const parts: { y: number; d: () => void }[] = [];
   type Joint = [number,number,number];
@@ -545,15 +555,23 @@ function person(g: Ctx, ox: number, oy: number, dir: number, pose: number, k: Lo
       if(width>2) stroke(width*.22,shade(col,1.42),-width*.32);
     }});
   };
-  const low = cr ? 0.35 : 0, hip = 0.72 - low + bob, sh = 1.28 - low + bob, lean = k.zombie ? 0.14 : cr ? 0.25 : pose >= 1 && pose <= 4 ? 0.08 : 0;
+  const low = cr ? .35 : aiming ? .09 : flinch ? .13 : 0;
+  const hip = .76-low+bob, sh = 1.34-low+bob-(k.zombie && !heavy ? .09 : 0);
+  const lean = flinch ? -.27 : recoil ? -.08 : aiming ? .12 : follow ? .22 :
+    k.zombie ? (act ? .42 : sprint ? .34 : heavy ? .12 : .19+(k.style%3)*.06+step*.055) :
+    cr ? .25 : step ? .1 : .01;
   for (const side of [-1,1]) {
-    const stride=step*side, foot=stride*.42+(cr?(side>0?.34:-.25):0), offset=side*.128;
+    const stride=step*side, dragging=k.zombie && !sprint && !heavy && side<0;
+    const foot=stride*(dragging?.19:sprint?.54:.4)+(cr?(side>0?.34:-.25):aiming?-.21*side:dragging?-.13:0);
+    const offset=side*(aiming?.19:.132);
     const knee=P(foot*.48+.09+(cr?.25:0),offset,.4-low*.35);
     const heel=P(foot,offset,.08+Math.max(0,stride)*.115);
     limb(P(0,offset,hip),knee,3.8,k.legs,-.06);
     limb(knee,heel,3.2,k.legs,-.05);
     limb(heel,P(foot+.14,offset,.05+Math.max(0,stride)*.115),3.1,'#291f1a');
-    limb(knee,knee,3.1,shade(k.legs,1.25));
+    limb(knee,knee,3.3,k.zombie && side===1 ? shade(k.skin,.62) : shade(k.legs,1.24));
+    limb(heel,P(foot,offset,.21),3.7,'#342b21',.04);
+    if(!k.zombie) limb(P(.02,side*.17,hip-.12),P(.03,side*.17,hip-.23),3,shade(k.legs,1.4),.06);
   }
   const a=P(lean*.3,0,hip+.05), b=P(lean,0,sh);
   limb(a,b,8.3*wide,k.coat);
@@ -565,10 +583,41 @@ function person(g: Ctx, ox: number, oy: number, dir: number, pose: number, k: Lo
       limb(P(lean+.06,x,sh+.04),P(lean*.5+.15,x,hip+.16),1.25,'#4b4030',.14);
       limb(P(.12,x,hip+.1),P(.12,x,hip+.17),2.5,'#78674a',.19);
     }
-    limb(P(lean+.12,0,sh),P(lean+.12,0,sh-.09),3.3,shade(k.coat,.58),.08);
+    const vest = k.style%2===0 ? '#454736' : shade(k.coat,.66);
+    limb(P(lean+.11,0,sh-.06),P(lean*.5+.15,0,hip+.2),5.8,vest,.1);
+    limb(P(lean+.17,0,sh-.02),P(lean*.5+.22,0,hip+.15),.75,'#b1a078',.13);
+    for(const side of [-1,1]){
+      const x=side*.11;
+      limb(P(lean+.16,x,sh-.16),P(lean+.16,x,sh-.24),2.6,shade(vest,1.35),.14);
+      limb(P(lean+.19,x,sh-.16),P(lean+.19,x,sh-.16),.95,'#d4ba83',.16);
+      limb(P(lean,side*.24,sh-.08),P(lean,side*.24,sh-.14),3.5,shade(k.coat,1.2),.08);
+    }
+    limb(P(lean,-.135,sh+.02),P(lean,.135,sh+.02),2.25,k.style%2?'#b8a273':'#4e5239',.2);
+    if(k.pack){
+      limb(P(-.28,-.16,sh),P(-.28,.16,sh),3.6,'#888467',.04);
+      for(const side of [-1,1]) limb(P(-.28,side*.1,sh-.07),P(-.28,side*.1,sh+.07),1,'#302b1f',.08);
+    }
   } else {
     limb(P(lean+.12,.09,sh),P(lean+.14,.02,sh-.19),2.7,'#6a241d',.13);
-    if(k.type==='brute') limb(P(lean,-.23,sh),P(lean,.23,sh),4,'#59636f',.1);
+    // Torn hems and exposed seams follow the spine through every pose.
+    for(let i=0;i<5;i++){
+      const side=(i-2)*.076;
+      limb(P(.1,side,hip+.13),P(.12,side,hip-.08-((k.style+i*3)%5)*.045),1.7,shade(k.coat,.65+i*.09),.14);
+    }
+    for(let i=0;i<3;i++)limb(P(lean+.1,-.11,sh-.08-i*.084),P(lean+.14,.04,sh-.16-i*.084),1.1,'#482120',.2);
+    if(heavy){
+      for(const side of [-1,1]){
+        limb(P(lean,side*.1,sh),P(lean,side*.24,sh-.1),5.4,'#58606a',.19);
+        limb(P(lean,side*.1,sh+.1),P(lean,side*.24,sh),1.2,'#acaa92',.22);
+      }
+    } else if(k.type==='bloater'){
+      limb(P(lean+.09,0,hip+.21),P(lean+.14,0,hip+.26),13.5,'#92954f',.23);
+      for(let j=0;j<5;j++){
+        const spot=P(lean+.26,(j-2)*.07,hip+.19+(j%2)*.16);
+        limb(spot,spot,2.1,'#514c28',.3);
+      }
+    } else if(sprint) limb(P(lean,-.2,sh),P(.11,.18,hip),1.35,'#c7af78',.21);
+    else if(k.type==='screamer') limb(P(lean,-.13,sh),P(lean,.13,sh),4,'#872f27',.18);
   }
   if(k.pack){
     limb(P(-.22,0,hip+.17),P(-.22,0,sh-.04),6.8,k.pack,.02);
@@ -578,14 +627,44 @@ function person(g: Ctx, ox: number, oy: number, dir: number, pose: number, k: Lo
   const hands: [number, number, number][] = [];
   for (const s of [-1, 1]) {
     const S = P(lean, s * 0.215, sh - 0.06); if ((s < 0 ? k.noL : k.noR) && k.hook) { const e = P(lean + 0.12, s * 0.33, sh - 0.42), t = P(lean + 0.24, s * 0.33, sh - 0.36); limb(S, e, 3.6, k.coat, 0.03); limb(e, t, 1.8, '#d3dade', 0.07); continue; } if (s < 0 ? k.noL : k.noR) { limb(S, P(lean, s * 0.3, sh - 0.2), 4.2, '#e4dccb'); limb(P(lean, s * 0.31, sh - 0.24), P(lean, s * 0.31, sh - 0.25), 3.4, '#8c2f2a', 0.02); continue; }
-    const two = k.weapon === 'long' || k.weapon === 'spear', one = k.weapon === 'gun' || k.weapon === 'blade' || k.weapon === 'bat';
-    const Hh = k.zombie ? (act ? P(0.75, s * 0.12, sh - 0.02) : P(0.5, s * 0.2, sh - 0.12 + step * s * 0.08)) : cr ? P(0.5, s * 0.12, 0.45) : act ? (two || (one && s > 0) ? P(0.5, two ? 0.08 + s * 0.06 : 0.12, sh - 0.1) : k.weapon === 'none' ? P(s > 0 ? 0.62 : 0.2, s * 0.14, sh - 0.12) : P(0.22, s * 0.28, sh - 0.35)) : two ? P(s>0?.24:.49, s * 0.09, sh-.22) : P(-step * s * 0.22 + 0.06, s * 0.33, hip + 0.04);
-    const E: [number, number, number] = [S[0] + (Hh[0] - S[0]) * 0.42, S[1] + (Hh[1] - S[1]) * 0.42, S[2] + (Hh[2] - S[2]) * 0.42]; limb(E, Hh, 2.45, shade(k.skin, 0.92), 0.025); limb(S, E, 3.45, shade(k.coat, 0.9), 0.03); limb(Hh, Hh, 2.5, k.skin, 0.06); hands[s < 0 ? 0 : 1] = Hh;
+    const two = k.weapon === 'long' || k.weapon === 'spear';
+    const trailing = (k.style%2===0 ? 1 : -1) === s;
+    let Hh: Joint;
+    if(lie || falling || flinch) Hh=P(.02,s*.52,hip+.22);
+    else if(k.zombie){
+      if(act) Hh=P(.94,s*.16,sh+.04);
+      else if(follow) Hh=P(.62,s*.27,sh-.46);
+      else if(sprint) Hh=P(.35-step*s*.4,s*.24,sh-.32-step*s*.2);
+      else if(k.type==='screamer') Hh=P(.34,s*.46,sh+.22+step*.09);
+      else if(trailing) Hh=P(.16+step*.15,s*.35,hip-.08);
+      else Hh=P(.63-step*s*.12,s*.22,sh-.18+step*s*.16);
+    } else if(cr) Hh=P(.5,s*.12,.45);
+    else if(aiming) Hh=P((k.weapon==='long' && s<0?.69:.43)-(recoil?.12:0),.09+s*.035,sh-.035+(recoil?.085:0));
+    else if(follow) Hh=P(.42,s*.2,hip+.02);
+    else if(act) Hh=P(s>0 || two?.59:.22,s*.16,sh-(s>0 || two?.07:.31));
+    else Hh=two ? P(s>0?.24:.49,s*.09,sh-.22) : P(-step*s*.24+.05,s*.32,hip+.04);
+    const E: Joint = [S[0]+(Hh[0]-S[0])*.42, S[1]+(Hh[1]-S[1])*.42+(aiming?4.6:1.35), S[2]+(Hh[2]-S[2])*.42];
+    const sleeve=k.zombie && trailing ? k.skin : k.coat;
+    limb(E,Hh,heavy?4.7:2.65,k.zombie?shade(k.skin,.77):shade(k.coat,.72),.025);
+    limb(S,E,heavy?5:3.72,sleeve,.03);
+    if(!k.zombie){
+      const cuff: Joint=[E[0]*.28+Hh[0]*.72,E[1]*.28+Hh[1]*.72,Hh[2]];
+      limb(cuff,Hh,2.78,'#3c3226',.055);
+      if(s===1)limb(E,E,2.3,'#d8ab65',.08);
+    } else {
+      for(let j=-1;j<=1;j++){
+        const finger: Joint=[Hh[0]+fx*2+j,Hh[1]+fy*1.6+j*.68,Hh[2]];
+        limb(Hh,finger,.74,'#bdb694',.08);
+      }
+    }
+    limb(Hh,Hh,2.51,k.skin,aiming?.3:.065);
+    hands[s<0?0:1]=Hh;
   }
   const hand = hands[1] ?? hands[0];
   if (hand && k.weapon !== 'none' && !cr && !lie) {
     const gun = k.weapon === 'gun' || k.weapon === 'long', l = k.weapon === 'spear' ? .85 : k.weapon === 'long' ? .72 : k.weapon === 'gun' ? 0.34 : k.weapon === 'bat' ? 0.75 : 0.45, R0 = hands[1] ? 0.1 : -0.1;
-    const tip = act || k.weapon === 'long' || k.weapon === 'spear' ? P(act ? 0.5 + l : 0.3 + l * 0.7, act ? R0 : -0.28, act ? sh - 0.08 : hip + 0.5) : P(0.16, hands[1] ? 0.38 : -0.38, gun ? hip - 0.22 : hip - l * 0.8);
+    const tip = aiming ? P((k.weapon==='gun'?.84:1.2)-(recoil?.11:0),R0,sh-.03+(recoil?.17:0)) :
+      follow ? P(.4+l,.1,hip-.21) : act || k.weapon === 'long' || k.weapon === 'spear' ? P(act ? 0.5 + l : 0.3 + l * 0.7, act ? R0 : -0.28, act ? sh - 0.08 : hip + 0.5) : P(0.16, hands[1] ? 0.38 : -0.38, gun ? hip - 0.22 : hip - l * 0.8);
     const along=(t:number):Joint=>[hand[0]+(tip[0]-hand[0])*t,hand[1]+(tip[1]-hand[1])*t,hand[2]];
     if(gun){
       limb(hand,tip,1.5,'#171a1a',.19);
@@ -595,13 +674,17 @@ function person(g: Ctx, ox: number, oy: number, dir: number, pose: number, k: Lo
         const mag=along(.28);
         limb(mag,[mag[0],mag[1]+3,mag[2]],1.8,'#202421',.2);
         limb(along(.72),tip,.55,'#918f7d',.22);
+        const sight=along(.32);
+        limb([sight[0]-2,sight[1]-2,sight[2]],[sight[0]+2,sight[1]-2,sight[2]],1.65,'#282924',.22);
+        limb(along(.9),tip,1.96,'#141817',.22);
       }
     } else {
       limb(hand,tip,k.weapon==='bat'?2.4:1.55,k.weapon==='blade'?'#dcd7bc':'#966434',.16);
       if(k.weapon==='spear') limb(along(.85),tip,1.9,'#d7d4be',.18);
     }
   }
-  const hz=sh+.29, h=P(lean+(k.zombie?.15:.04),0,hz);
+  const hz=sh+(k.zombie?.21:aiming?.22:.29);
+  const h=P(lean+(k.zombie?.17:aiming?.125:.04),k.zombie?step*.065:0,hz);
   parts.push({y:h[2]+.32,d:()=>{
     const disc=(x:number,y:number,rx:number,ry:number,col:string)=>{
       const light=g.createRadialGradient(x-rx*.45,y-ry*.55,.2,x,y,rx*1.14);
@@ -611,16 +694,29 @@ function person(g: Ctx, ox: number, oy: number, dir: number, pose: number, k: Lo
     const [x,y]=h, scale=kid?.86:1, hair=k.hat??(k.figure==='man' && k.style===5?k.skin:k.hair);
     g.save(); g.translate(x,y); g.scale(scale,scale);
     if(k.figure==='woman' && k.style%3!==0) disc(-fx*3,-fy*2+1,2.1,3.1,k.hair);
+    if(k.zombie)g.rotate((k.style%3-1)*.34+step*.14);
     disc(0,0,3.55,3.9,hair);
     if(fy>-.5){
       disc(fx*1.35,1.25,2.72,3.1,k.skin);
       if(k.figure==='man' && k.style%3===1) disc(fx*1.65,3.1,2.4,1.55,k.hair);
       for(const s of [-1,1]) if(fx*s<.7) {
-        g.fillStyle=k.zombie?'#c5b268':'#36221a'; g.fillRect(fx*2.35+s*1.1-.48,1.05,1,.65);
+        if(k.zombie)disc(fx*2.35+s*1.1,1.24,1.16,.93,'#362c21');
+        g.fillStyle=k.zombie?'#ead9aa':'#36221a'; g.fillRect(fx*2.35+s*1.1-.48,1.05,1,.65);
       }
       disc(fx*2.65,2.08,.63,.74,k.skin);
     }
+    if(k.zombie && fy>-.5) {
+      disc(fx*2.1,3.5,1.45,k.type==='screamer'?1.94:.93,'#471816');
+      g.fillStyle='#d2c49a';g.fillRect(fx*2.1-1,2.8,1.8,.4);
+    }
     disc(-fx*.4,-1.62,3.51,2.67,hair);
+    if(k.zombie && !kid) {
+      if(k.style%4===1) disc(-fx*1.6,-2.61,1.67,1.34,'#704136');
+      else if(k.style%4===0) disc(0,-1.7,3.3,2.52,k.skin);
+      else for(let j=0;j<5;j++) disc(j-2,-3.3+(j%2)*.7,.76,1.43,hair);
+    } else if(!k.hat) {
+      for(let i=-2;i<=2;i++) disc(i*1.04,-1.38-Math.abs(i)*.27,1.02,1.76,shade(hair,1+i*.06));
+    }
     if(k.hat) disc(fx*2,-1+fy*1.9,3.77,1.18,k.hat);
     g.restore();
   }});

@@ -63,6 +63,6 @@ export interface Camp { name: string; leader: string; building: number; relation
 export type Unit = Survivor | Zombie;
 
 export type Fx =
-  | { type: 'shot'; x: number; y: number; x2: number; y2: number } | { type: 'blood'; x: number; y: number; n: number } | { type: 'noise'; x: number; y: number; r: number }
+  | { type: 'shot'; gun?: Gun; miss?: boolean; x: number; y: number; x2: number; y2: number } | { type: 'blood'; dir?: number; height?: number; x: number; y: number; n: number } | { type: 'noise'; x: number; y: number; r: number }
   | { type: 'swing'; x: number; y: number; dir: number } | { type: 'door'; x: number; y: number } | { type: 'arm'; x: number; y: number } | { type: 'gas'; x: number; y: number } | { type: 'boom'; x: number; y: number } | { type: 'dust'; x: number; y: number } | { type: 'fell'; solid: number } | { type: 'debris'; x: number; y: number; wood: boolean };
 export interface LogLine { time: number; text: string; tone: 'info' | 'good' | 'bad' | 'grim'; at?: Pt }

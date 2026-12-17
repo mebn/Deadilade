@@ -42,7 +42,7 @@ export function act(w: World, s: Survivor, dt: number) {
       if (a.t < 0.35 || s.cd > 0) return;
       s.cd = g.cd * (w.arms(s) < 2 ? 1.5 : 1); s.swing = 0.18; s.bag.ammo--;
       const p = 0.5 + s.traits.aim * 0.5 - (d / g.range) * 0.4 + w.level(s, 'shoot') * 0.05 - s.fear / 350 - (s.ill ? 0.08 : 0) - w.dark * 0.1, ok = w.rng.chance(p);
-      w.fx.push({ type: 'shot', x: s.x, y: s.y, x2: u.x + (ok ? 0 : w.rng.range(-1.5, 1.5)), y2: u.y + (ok ? 0 : w.rng.range(-1.5, 1.5)) });
+      w.fx.push({ type: 'shot', gun: s.gun, miss: !ok, x: s.x, y: s.y, x2: u.x + (ok ? 0 : w.rng.range(-1.5, 1.5)), y2: u.y + (ok ? 0 : w.rng.range(-1.5, 1.5)) });
       w.train(s, 'shoot', 0.4); if (ok) hit(w, s, u, g.dmg * w.rng.range(0.85, 1.2));
       if (s.gun === 'shotgun') for (const z of w.zombies) if (z !== u && !z.dead && dist(z, u) < 1.6 && w.rng.chance(0.6)) hit(w, s, z, 45);
       w.noise(s.x, s.y, s.faction === 'camp' ? 12 : g.noise); return;
